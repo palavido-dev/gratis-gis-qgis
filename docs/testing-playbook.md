@@ -12,7 +12,7 @@ Everything here targets the public demo at https://demo.gratisgis.org.
 ## Before you start
 
 1. **Check the version.** `Plugins > Manage and Install Plugins >
-   Installed`, find GratisGIS. It should read **1.0.4**.
+   Installed`, find GratisGIS. It should read **1.0.5**.
 2. **Check you are signed in.** `Plugins > GratisGIS > Manage GratisGIS
    connections...`. The row should show the portal and a signed-in
    state. If anything later fails with "Your session has expired",
@@ -308,10 +308,10 @@ invisible until it breaks.
 
 1. `Plugins > GratisGIS > Manage GratisGIS connections...`
 2. **Sign out.**
-3. The Browser tree should refresh **on its own** and every folder
-   under the connection should read "Not signed in." in plain black
-   text. No private or org titles should remain listed, and nothing
-   should be red.
+3. The Browser tree should refresh **on its own** and the connection
+   should show a single message, "No saved sign-in for this
+   connection.", in plain black text. No private or org titles should
+   remain listed, and nothing should be red.
 4. A **private raster** already on the canvas should stop drawing once
    you pan somewhere it has not already fetched. *(This is the one that
    used to keep working: its key is held by GDAL, not by the QGIS

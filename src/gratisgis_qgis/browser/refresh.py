@@ -67,9 +67,15 @@ def refresh_browser_tree() -> bool:
     refresh = getattr(model, "refresh", None)
     if callable(refresh):
         try:
-            refresh(ROOT_PATH)
-            _log.debug("browser refresh: refreshed %s", ROOT_PATH)
-            return True
+            if _path_is_known(model):
+                refresh(ROOT_PATH)
+                _log.debug("browser refresh: refreshed %s", ROOT_PATH)
+                # QGIS skips a node that is mid-populate, which is
+                # where a sign-in or sign-out dialog usually leaves
+                # it. Ask once more after the event loop has settled.
+                _refresh_again_shortly(refresh)
+                return True
+            _log.debug("browser refresh: %s not found in the model", ROOT_PATH)
         except Exception:
             _log.debug("browser refresh: refresh(path) failed", exc_info=True)
 
@@ -82,3 +88,37 @@ def refresh_browser_tree() -> bool:
         except Exception:
             _log.debug("browser refresh: reload() failed", exc_info=True)
     return False
+
+
+def _path_is_known(model: object) -> bool:
+    """Whether the model can find our root node by path.
+
+    ``refresh(path)`` does nothing, silently, for a path it cannot
+    find. Models without ``findPath`` are given the benefit of the
+    doubt.
+    """
+    find = getattr(model, "findPath", None)
+    if not callable(find):
+        return True
+    try:
+        index = find(ROOT_PATH)
+        return bool(index.isValid())
+    except Exception:
+        return True
+
+
+def _refresh_again_shortly(refresh: object) -> None:
+    """Repeat the refresh once, a moment later. Never raises."""
+    try:
+        from qgis.PyQt.QtCore import QTimer  # type: ignore[import-not-found]
+
+        QTimer.singleShot(750, lambda: _refresh_quietly(refresh))
+    except Exception:
+        _log.debug("browser refresh: no timer for the second pass", exc_info=True)
+
+
+def _refresh_quietly(refresh: object) -> None:
+    try:
+        refresh(ROOT_PATH)  # type: ignore[operator]
+    except Exception:
+        _log.debug("browser refresh: second pass failed", exc_info=True)
