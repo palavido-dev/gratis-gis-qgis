@@ -6,6 +6,7 @@ import pytest
 
 from gratisgis_qgis.browser.uris import (
     PortalLayerRef,
+    authed_oapif_uri,
     authed_vector_tile_uri,
     feature_twin_uri,
     oapif_uri,
@@ -13,6 +14,7 @@ from gratisgis_qgis.browser.uris import (
     parse_portal_layer_source,
     parse_vector_tile_uri,
     public_ogc_root,
+    tile_twin_uri,
     vector_tile_uri,
 )
 
@@ -301,3 +303,51 @@ class TestFeatureTwinUri:
 
     def test_off_portal_sources_have_no_twin(self) -> None:
         assert feature_twin_uri("type=xyz&url=https://tiles.example/{z}/{x}/{y}.png") is None
+
+
+class TestSignedInOapifSource:
+    """A private or org layer must read as the portal's own.
+
+    Publish-as-map flagged layers added from the same portal as "not
+    one on the portal you are publishing to" because the parser only
+    knew the public OGC root.
+    """
+
+    def test_the_signed_in_root_is_recognised(self) -> None:
+        source = authed_oapif_uri(
+            "https://demo.example", "item-1__parcels", authcfg_id="339ecdb"
+        )
+        assert parse_portal_layer_source(source) == PortalLayerRef(
+            portal_url="https://demo.example",
+            item_id="item-1",
+            layer_id="parcels",
+        )
+        assert parse_oapif_layer_source(source) is not None
+
+    def test_a_foreign_ogc_root_is_still_foreign(self) -> None:
+        source = "url='https://other.example/ogc' typename='x'"
+        assert parse_portal_layer_source(source) is None
+
+
+class TestTileTwin:
+    def test_a_signed_in_feature_layer_has_an_authed_tile_twin(self) -> None:
+        source = authed_oapif_uri(
+            "https://demo.example", "item-1__parcels", authcfg_id="339ecdb"
+        )
+        twin = tile_twin_uri(source)
+        assert twin is not None
+        assert "/api/items/item-1/layers/parcels/tile/" in twin
+        assert "authcfg=339ecdb" in twin
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            oapif_uri("https://demo.example", "item-1__parcels"),
+            authed_oapif_uri("https://demo.example", "item-1", authcfg_id="a"),
+            "type=xyz&url=https://x/{z}/{x}/{y}",
+        ],
+    )
+    def test_no_twin_when_there_is_nothing_to_fall_back_to(
+        self, source: str
+    ) -> None:
+        assert tile_twin_uri(source) is None

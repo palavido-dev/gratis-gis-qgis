@@ -278,6 +278,39 @@ class TestAddTarget:
         )
         assert calls[0] == ("vector", ("url='x' typename='y'", "Parcels", "OAPIF"))
 
+    def test_a_refused_signed_in_feature_layer_falls_back_to_tiles(
+        self, mod: ModuleType
+    ) -> None:
+        from gratisgis_qgis.browser.uris import authed_oapif_uri
+        from gratisgis_qgis.layer_targets import LayerTarget
+
+        calls: list[tuple[str, Any]] = []
+        notes: list[str] = []
+        invalid = SimpleNamespace(
+            isValid=lambda: False,
+            error=lambda: SimpleNamespace(summary=lambda: "refused"),
+        )
+        iface = SimpleNamespace(
+            addVectorLayer=lambda *a: invalid,
+            addVectorTileLayer=lambda *a: (
+                calls.append(("vector-tile", a))
+                or SimpleNamespace(isValid=lambda: True)
+            ),
+            messageBar=lambda: SimpleNamespace(
+                pushInfo=lambda _t, m: notes.append(m)
+            ),
+        )
+        dock = mod.GratisGISSearchDock.__new__(mod.GratisGISSearchDock)
+        dock._iface = iface
+        dock._add_target(
+            LayerTarget(
+                uri=authed_oapif_uri("https://p.example", "i__l", authcfg_id="c1"),
+                name="Parcels", provider="OAPIF", layer_type="vector",
+            )
+        )
+        assert calls and "/api/items/i/layers/l/tile/" in calls[0][1][0]
+        assert notes and "attribute table" in notes[0]
+
 
 class TestStaleSearchResults:
     """Two searches in flight; the older must not land on the newer.

@@ -124,6 +124,26 @@ class TestConnectionList:
             setattr(dlg, name, SimpleNamespace(setEnabled=lambda _v: None))
         return dlg
 
+    @pytest.mark.parametrize(
+        ("state", "signin_enabled"),
+        [("signed-in", False), ("expired", True), ("signed-out", True)],
+    )
+    def test_sign_in_is_only_offered_when_not_signed_in(
+        self, dialog_mod: Any, profile_factory: ProfileFactory,
+        monkeypatch: pytest.MonkeyPatch, state: str, signin_enabled: bool,
+    ) -> None:
+        monkeypatch.setattr(
+            dialog_mod, "stored_session_state", lambda _p: state
+        )
+        store = _Store({"demo": profile_factory(authcfg_id="auth-1")})
+        dlg = self._dialog(dialog_mod, store, current=0)
+        seen: dict[str, bool] = {}
+        dlg._btn_signin = SimpleNamespace(
+            setEnabled=lambda v: seen.__setitem__("signin", v)
+        )
+        dlg._update_button_state()
+        assert seen["signin"] is signin_enabled
+
     def test_a_signed_in_connection_is_marked(
         self, dialog_mod: Any, profile_factory: ProfileFactory,
         monkeypatch: pytest.MonkeyPatch,
