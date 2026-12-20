@@ -290,12 +290,13 @@ class TestAddTarget:
             isValid=lambda: False,
             error=lambda: SimpleNamespace(summary=lambda: "refused"),
         )
+        def add_tiles(*a: Any) -> Any:
+            calls.append(("vector-tile", a))
+            return SimpleNamespace(isValid=lambda: True)
+
         iface = SimpleNamespace(
             addVectorLayer=lambda *a: invalid,
-            addVectorTileLayer=lambda *a: (
-                calls.append(("vector-tile", a))
-                or SimpleNamespace(isValid=lambda: True)
-            ),
+            addVectorTileLayer=add_tiles,
             messageBar=lambda: SimpleNamespace(
                 pushInfo=lambda _t, m: notes.append(m)
             ),
