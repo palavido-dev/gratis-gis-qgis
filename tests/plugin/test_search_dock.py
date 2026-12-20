@@ -278,6 +278,57 @@ class TestAddTarget:
         )
         assert calls[0] == ("vector", ("url='x' typename='y'", "Parcels", "OAPIF"))
 
+    def test_a_refused_signed_in_feature_layer_falls_back_to_tiles(
+        self, mod: ModuleType, monkeypatch: Any
+    ) -> None:
+        from tests.plugin.conftest import install_qgis_stub
+
+        removed: list[str] = []
+        install_qgis_stub(
+            monkeypatch,
+            {
+                "qgis.core": {
+                    "QgsProject": SimpleNamespace(
+                        instance=lambda: SimpleNamespace(
+                            removeMapLayer=removed.append
+                        )
+                    )
+                }
+            },
+        )
+        from gratisgis_qgis.browser.uris import authed_oapif_uri
+        from gratisgis_qgis.layer_targets import LayerTarget
+
+        calls: list[tuple[str, Any]] = []
+        notes: list[str] = []
+        invalid = SimpleNamespace(
+            isValid=lambda: False,
+            id=lambda: "broken-id",
+            error=lambda: SimpleNamespace(summary=lambda: "refused"),
+        )
+        def add_tiles(*a: Any) -> Any:
+            calls.append(("vector-tile", a))
+            return SimpleNamespace(isValid=lambda: True)
+
+        iface = SimpleNamespace(
+            addVectorLayer=lambda *a: invalid,
+            addVectorTileLayer=add_tiles,
+            messageBar=lambda: SimpleNamespace(
+                pushInfo=lambda _t, m: notes.append(m)
+            ),
+        )
+        dock = mod.GratisGISSearchDock.__new__(mod.GratisGISSearchDock)
+        dock._iface = iface
+        dock._add_target(
+            LayerTarget(
+                uri=authed_oapif_uri("https://p.example", "i__l", authcfg_id="c1"),
+                name="Parcels", provider="OAPIF", layer_type="vector",
+            )
+        )
+        assert calls and "/api/items/i/layers/l/tile/" in calls[0][1][0]
+        assert notes and "attribute table" in notes[0]
+        assert removed == ["broken-id"]
+
 
 class TestStaleSearchResults:
     """Two searches in flight; the older must not land on the newer.

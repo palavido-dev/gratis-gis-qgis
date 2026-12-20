@@ -20,7 +20,7 @@ uses, so adding/removing a profile updates both surfaces.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from qgis.PyQt.QtCore import Qt  # type: ignore[import-not-found]
 from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
@@ -305,7 +305,45 @@ class GratisGISSearchDock(QDockWidget):
         elif target.layer_type == "raster":
             self._iface.addRasterLayer(target.uri, target.name, target.provider)
         else:
-            self._iface.addVectorLayer(target.uri, target.name, target.provider)
+            added = self._iface.addVectorLayer(
+                target.uri, target.name, target.provider
+            )
+            if added is None or not added.isValid():
+                self._retry_as_tiles(target, added)
+
+    def _retry_as_tiles(self, target: LayerTarget, failed: Any) -> None:
+        """A signed-in feature layer QGIS refused: try its tile twin.
+
+        Says why in the plugin log (the reason was being discarded) and
+        tells the user what they got, so a layer that opens without an
+        attribute table is not a mystery.
+        """
+        from ..browser.uris import tile_twin_uri
+
+        try:
+            reason = failed.error().summary() if failed is not None else "no layer"
+        except Exception:  # pragma: no cover - older API
+            reason = "unknown"
+        _log.warning("OAPIF layer %s did not open: %s", target.name, reason)
+        twin = tile_twin_uri(target.uri)
+        if twin is None:
+            return
+        # QGIS 4 adds the refused layer anyway, marked unavailable.
+        # Take it out first so the user does not end up with two.
+        if failed is not None:
+            try:
+                from qgis.core import QgsProject  # type: ignore[import-not-found]
+
+                QgsProject.instance().removeMapLayer(failed.id())
+            except Exception:
+                _log.debug("could not remove the refused layer", exc_info=True)
+        tiles = self._iface.addVectorTileLayer(twin, target.name)
+        if tiles is not None and getattr(tiles, "isValid", lambda: True)():
+            self._iface.messageBar().pushInfo(
+                "GratisGIS",
+                f"{target.name} was added as fast tiles. QGIS could not read "
+                "its features, so there is no attribute table.",
+            )
 
     def _on_results_context_menu(self, _pos) -> None:
         """Right-click on a result row opens the item properties

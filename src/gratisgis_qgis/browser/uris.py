@@ -224,6 +224,30 @@ def authed_oapif_uri(
     )
 
 
+def tile_twin_uri(source: str) -> str | None:
+    """The authed vector-tile twin of a signed-in OAPIF source, or None.
+
+    The inverse of ``feature_twin_uri``, for one case only: a
+    non-public feature layer QGIS could not open. Tiles ride a
+    different request path than the OGC API Features provider, so they
+    can still draw the layer (without an attribute table). None for a
+    public source (nothing to fall back from), a source with no
+    authcfg, or a bare-UUID collection id, which names no layer for
+    the per-layer tile route to address.
+    """
+    ref = parse_oapif_layer_source(source)
+    authcfg_id = _parse_quoted_kv(source, "authcfg")
+    if ref is None or not authcfg_id or ref.layer_id == "default":
+        return None
+    if not (_parse_quoted_kv(source, "url") or "").rstrip("/").endswith(
+        "/api/ogc"
+    ):
+        return None
+    return authed_vector_tile_uri(
+        ref.portal_url, ref.item_id, ref.layer_id, authcfg_id=authcfg_id
+    )
+
+
 def feature_twin_uri(source: str) -> str | None:
     """The OAPIF twin of a portal tile layer's source, or None.
 
@@ -416,8 +440,11 @@ def parse_oapif_uri(uri: str) -> tuple[str, str] | None:
 
     Recognises the shape `oapif_uri()` emits. Returns None when
     the URI doesn't carry both `url=` and `typename=` keys, or
-    when the URL doesn't end in `/api/public/ogc`. The Phase 6
-    publish-project flow walks QGIS layers and uses this to
+    when the URL doesn't end in `/api/public/ogc` or the signed-in
+    `/api/ogc` root (``authed_oapif_uri``). The signed-in root used to
+    be missed, so a private or org layer added from this portal was
+    reported as "not one on the portal you are publishing to". The
+    Phase 6 publish-project flow walks QGIS layers and uses this to
     figure out which canvas layers map to existing portal items.
     """
     if "url=" not in uri or "typename=" not in uri:
@@ -426,10 +453,11 @@ def parse_oapif_uri(uri: str) -> tuple[str, str] | None:
     typename = _parse_quoted_kv(uri, "typename")
     if not url or not typename:
         return None
-    suffix = "/api/public/ogc"
-    if not url.endswith(suffix):
-        return None
-    return url[: -len(suffix)], typename
+    url = url.rstrip("/")
+    for suffix in ("/api/public/ogc", "/api/ogc"):
+        if url.endswith(suffix):
+            return url[: -len(suffix)], typename
+    return None
 
 
 def parse_vector_tile_uri(uri: str) -> tuple[str, str] | None:

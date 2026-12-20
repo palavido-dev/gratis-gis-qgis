@@ -514,3 +514,104 @@ class TestCanvasCamera:
         # Must not raise: a camera miss is a logged nuisance, not a
         # failed map open.
         _point_canvas_when_settled(iface, (0.0, 0.0, 1000.0))
+
+
+class TestOpenMapInProject:
+    """What lands in the project when some layers will not open."""
+
+    def _run(self, monkeypatch: Any, valid: dict[str, bool], plan: Any) -> Any:
+        from types import SimpleNamespace
+
+        from tests.plugin.conftest import install_qgis_stub
+
+        groups: list[Any] = []
+        added: list[str] = []
+
+        class _Node:
+            def __init__(self, name: str) -> None:
+                self.name = name
+                self.children: list[str] = []
+                groups.append(self)
+
+            def addLayer(self, layer: Any) -> Any:
+                self.children.append(layer.name)
+                return SimpleNamespace(setItemVisibilityChecked=lambda _v: None)
+
+            def addGroup(self, name: str) -> Any:
+                return _Node(name)
+
+        class _Layer:
+            def __init__(self, uri: str, name: str, *_rest: Any) -> None:
+                self.name = name
+                self.uri = uri
+
+            def isValid(self) -> bool:
+                return valid.get(self.name, True)
+
+            def error(self) -> Any:
+                return SimpleNamespace(summary=lambda: "boom")
+
+            def setOpacity(self, _v: float) -> None:
+                pass
+
+        root = SimpleNamespace(insertGroup=lambda _i, name: _Node(name))
+        project = SimpleNamespace(
+            layerTreeRoot=lambda: root,
+            addMapLayer=lambda layer, _b: added.append(layer.name),
+        )
+        install_qgis_stub(
+            monkeypatch,
+            {
+                "qgis.core": {
+                    "QgsProject": SimpleNamespace(instance=lambda: project),
+                    "QgsRasterLayer": _Layer,
+                    "QgsVectorTileLayer": _Layer,
+                    "QgsVectorLayer": _Layer,
+                }
+            },
+        )
+        from gratisgis_qgis.open_map import open_map_in_project
+
+        count, problems = open_map_in_project(plan, None)
+        return count, problems, groups, added
+
+    def _planned(self, title: str, provider: str = "vectortile") -> PlannedLayer:
+        return PlannedLayer(
+            title=title, provider=provider, uri="x", visible=True,
+            opacity=1.0, style=None, renderer=None,
+        )
+
+    def test_all_layers_failing_leaves_no_group_and_no_basemap(
+        self, monkeypatch: Any
+    ) -> None:
+        plan = MapOpenPlan(
+            title="Parcels map",
+            layers=[self._planned("Parcels")],
+            basemap=self._planned("OSM", "wms"),
+            skipped=[],
+            view=None,
+        )
+        count, problems, groups, added = self._run(
+            monkeypatch, {"Parcels": False}, plan
+        )
+        assert count == 0
+        assert groups == []
+        assert added == []
+        assert any("Parcels" in p for p in problems)
+
+    def test_a_working_layer_still_gets_its_group_and_basemap(
+        self, monkeypatch: Any
+    ) -> None:
+        plan = MapOpenPlan(
+            title="Mixed",
+            layers=[self._planned("Bad"), self._planned("Good")],
+            basemap=self._planned("OSM", "wms"),
+            skipped=[],
+            view=None,
+        )
+        count, _problems, groups, _added = self._run(
+            monkeypatch, {"Bad": False}, plan
+        )
+        assert count == 2
+        assert len(groups) == 1
+        assert groups[0].children == ["Good", "OSM"]

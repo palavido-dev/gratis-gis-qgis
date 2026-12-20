@@ -7,6 +7,26 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [1.0.4] - 2026-12-20
+
+### Fixed
+
+- **Private and organization layers that QGIS refuses to read.** On
+  QGIS 4 a signed-in feature layer could come up as "Unavailable
+  layer". Layers added from search or an opened map now fall back to
+  the portal's fast tiles (no attribute table) and say so, and QGIS's
+  own reason for refusing is written to the plugin log. Adding a
+  layer from the **Browser tree** is not covered: QGIS adds that one
+  itself, so it can still arrive as "Unavailable layer".
+- **Publish project as map** no longer reports layers added from the
+  same signed-in portal as "not one on the portal you are publishing
+  to".
+- **Opening a map whose layers all fail** no longer leaves an empty
+  group behind, and no longer pulls the basemap into it.
+- **Manage connections:** Sign in is greyed out while already signed
+  in.
+- Testing playbook refreshed (version, demo address, Test 2, log path).
+
 ## [1.0.3] - 2026-11-13
 
 ### Changed

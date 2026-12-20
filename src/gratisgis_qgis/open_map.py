@@ -461,7 +461,10 @@ def open_map_in_project(plan: MapOpenPlan, iface: Any) -> tuple[int, list[str]]:
     problems = [f"{s.title}: {s.reason}" for s in plan.skipped]
     project = QgsProject.instance()
     root = project.layerTreeRoot()
-    group = root.insertGroup(0, plan.title)
+    # Created on the first layer that actually opens, so a map whose
+    # layers all fail leaves nothing behind (an empty group, which
+    # then swallowed the basemap and zoomed to the whole world).
+    group: Any = None
     subgroups: dict[str, Any] = {}
 
     def build(planned: PlannedLayer) -> Any:
@@ -472,12 +475,15 @@ def open_map_in_project(plan: MapOpenPlan, iface: Any) -> tuple[int, list[str]]:
         if planned.provider in ("arcgisfeatureserver", "OAPIF"):
             from qgis.core import QgsVectorLayer  # type: ignore[import-not-found]
 
-            return QgsVectorLayer(planned.uri, planned.title, planned.provider)
+            layer = QgsVectorLayer(planned.uri, planned.title, planned.provider)
+            if not layer.isValid() and planned.provider == "OAPIF":
+                layer = _tile_fallback(layer, planned) or layer
+            return layer
         return None
 
     added = 0
-    to_build = list(plan.layers) + ([plan.basemap] if plan.basemap else [])
-    for planned in to_build:
+    data_ok = False
+    for planned in plan.layers:
         layer = build(planned)
         if layer is None or not layer.isValid():
             problems.append(
@@ -488,35 +494,97 @@ def open_map_in_project(plan: MapOpenPlan, iface: Any) -> tuple[int, list[str]]:
                 planned.title, planned.provider, planned.uri,
             )
             continue
-        if planned.style or planned.renderer:
-            try:
-                from .symbology import apply_portal_style
-
-                apply_portal_style(layer, planned.style, planned.renderer)
-            except Exception:
-                _log.exception("style application failed for %s", planned.title)
-                problems.append(
-                    f"{planned.title}: opened, but its portal styling could "
-                    "not be applied."
-                )
-        try:
-            layer.setOpacity(planned.opacity)
-        except Exception:  # pragma: no cover - older API
-            _log.debug("no setOpacity on %s", planned.title)
-        project.addMapLayer(layer, False)
-        parent = group
-        if planned.group:
-            if planned.group not in subgroups:
-                subgroups[planned.group] = group.addGroup(planned.group)
-            parent = subgroups[planned.group]
-        node = parent.addLayer(layer)
-        if node is not None and not planned.visible:
-            node.setItemVisibilityChecked(False)
+        data_ok = True
+        group = _add_planned(
+            project, root, group, subgroups, plan, planned, layer, problems
+        )
         added += 1
+    # A basemap alone is not a map: with every data layer failed it
+    # would be the only thing added, inside a group named for the map.
+    if plan.basemap is not None and data_ok:
+        layer = build(plan.basemap)
+        if layer is not None and layer.isValid():
+            group = _add_planned(
+                project, root, group, subgroups, plan, plan.basemap, layer, problems
+            )
+            added += 1
+        else:
+            problems.append(
+                f"{plan.basemap.title}: QGIS could not open this layer."
+            )
 
-    if plan.view is not None and iface is not None:
+    if plan.view is not None and iface is not None and added:
         _point_canvas_when_settled(iface, plan.view)
     return added, problems
+
+
+def _tile_fallback(failed: Any, planned: PlannedLayer) -> Any:
+    """Try the vector-tile twin of a feature layer QGIS could not open.
+
+    Logs why QGIS refused first, because the reason was previously
+    thrown away and is what a bug report needs. Returns the tile layer
+    or None.
+    """
+    from qgis.core import QgsVectorTileLayer  # type: ignore[import-not-found]
+
+    from .browser.uris import tile_twin_uri
+
+    try:
+        reason = failed.error().summary()
+    except Exception:  # pragma: no cover - older API
+        reason = "unknown"
+    _log.warning("OAPIF layer %s did not open: %s", planned.title, reason)
+    twin = tile_twin_uri(planned.uri)
+    if twin is None:
+        return None
+    tiles = QgsVectorTileLayer(twin, planned.title)
+    if not tiles.isValid():
+        return None
+    _log.info("%s opened as vector tiles instead (no attribute table)", planned.title)
+    return tiles
+
+
+def _add_planned(
+    project: Any,
+    root: Any,
+    group: Any,
+    subgroups: dict[str, Any],
+    plan: MapOpenPlan,
+    planned: PlannedLayer,
+    layer: Any,
+    problems: list[str],
+) -> Any:
+    """Style one built layer and put it in the map's group.
+
+    Returns the (possibly just created) top group.
+    """
+    if planned.style or planned.renderer:
+        try:
+            from .symbology import apply_portal_style
+
+            apply_portal_style(layer, planned.style, planned.renderer)
+        except Exception:
+            _log.exception("style application failed for %s", planned.title)
+            problems.append(
+                f"{planned.title}: opened, but its portal styling could "
+                "not be applied."
+            )
+    try:
+        layer.setOpacity(planned.opacity)
+    except Exception:  # pragma: no cover - older API
+        _log.debug("no setOpacity on %s", planned.title)
+    if group is None:
+        group = root.insertGroup(0, plan.title)
+    project.addMapLayer(layer, False)
+    parent = group
+    if planned.group:
+        if planned.group not in subgroups:
+            subgroups[planned.group] = group.addGroup(planned.group)
+        parent = subgroups[planned.group]
+    node = parent.addLayer(layer)
+    if node is not None and not planned.visible:
+        node.setItemVisibilityChecked(False)
+    return group
 
 
 def _point_canvas_when_settled(

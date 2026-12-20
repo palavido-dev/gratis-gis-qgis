@@ -5,14 +5,14 @@ reach: the interactive flows. Work top to bottom, they build on each
 other. Roughly 45 minutes for all of it, and any single test stands
 alone if you only have ten minutes.
 
-Everything here targets the public demo at https://gratisgis.org.
+Everything here targets the public demo at https://demo.gratisgis.org.
 
 ---
 
 ## Before you start
 
 1. **Check the version.** `Plugins > Manage and Install Plugins >
-   Installed`, find GratisGIS. It should read **0.6.0**.
+   Installed`, find GratisGIS. It should read **1.0.4**.
 2. **Check you are signed in.** `Plugins > GratisGIS > Manage GratisGIS
    connections...`. The row should show the portal and a signed-in
    state. If anything later fails with "Your session has expired",
@@ -22,7 +22,7 @@ Everything here targets the public demo at https://gratisgis.org.
    need:
 
    ```
-   C:\Users\matt\AppData\Roaming\QGIS\QGIS4\gratisgis\logs\plugin.log
+   %APPDATA%\QGIS\QGIS4\gratisgis\logs\plugin.log
    ```
 
    The last 40 lines are usually enough. A screenshot of the error box
@@ -68,11 +68,17 @@ goes to the whole world, and that is expected for now: the portal does
 not yet record an extent for raster/tile items, so there is nothing to
 carry. Data layers (step 4) do. Pan to Randolph County to see it.
 
-6. **Right-click** any result.
+---
+
+## Test 2. Item properties (1 min)
+
+Run this from the search panel you just used.
+
+1. **Right-click** any result.
 
 **Expect:** an "Item properties" window with title, type, description,
 tags, access, owner, dates and the item id. Read-only, one **Close**
-button. That is Test 2 done at the same time.
+button.
 
 ---
 
@@ -365,7 +371,7 @@ how many times, and whether the layers drew.
 
 1. A screenshot of the error box (the exact wording matters).
 2. The last ~40 lines of:
-   `C:\Users\matt\AppData\Roaming\QGIS\QGIS4\gratisgis\logs\plugin.log`
+   `%APPDATA%\QGIS\QGIS4\gratisgis\logs\plugin.log`
 3. Any `freeze-*.txt` in that same folder, if QGIS locked up.
 4. Which test number and step.
 

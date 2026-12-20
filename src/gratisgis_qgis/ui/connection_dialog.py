@@ -172,8 +172,22 @@ class ConnectionManagerDialog(QDialog):
         has_sel = self._list.currentRow() >= 0
         self._btn_edit.setEnabled(has_sel)
         self._btn_delete.setEnabled(has_sel)
-        self._btn_signin.setEnabled(has_sel)
+        # Signing in again while a session is live does nothing useful
+        # and read as a bug in testing; an expired session still needs it.
+        self._btn_signin.setEnabled(has_sel and not self._selected_is_signed_in())
         self._btn_signout.setEnabled(has_sel)
+
+    def _selected_is_signed_in(self) -> bool:
+        name = self._selected_name()
+        if name is None:
+            return False
+        profile = self._store.get(name)
+        if profile is None:
+            return False
+        try:
+            return stored_session_state(profile) == "signed-in"
+        except Exception:  # pragma: no cover - defensive
+            return False
 
     def _set_busy(self, busy: bool) -> None:
         """Lock the action surface while a background flow runs.
