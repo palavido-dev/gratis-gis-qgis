@@ -55,6 +55,7 @@ class _StubQgsDataItem(_StubBase):
     Custom = 101
     Fertile = 1
     Fast = 2
+    RefreshChildrenWhenItemIsRefreshed = 4
     Populated = 201
 
     def __init__(self, *args: Any) -> None:  # (type, parent, name, path)
@@ -755,6 +756,33 @@ class TestMapItem:
         monkeypatch.setattr(child, "_launch", lambda: launched.append("go"))
         assert child.handleDoubleClick() is True
         assert launched == ["go"]
+
+
+class TestRefreshRebuildsChildren:
+    """A root refresh must reach the stale rows under a connection.
+
+    QGIS keeps a child whose path still matches and only rebuilds its
+    children when it carries RefreshChildrenWhenItemIsRefreshed. Without
+    it, signing out left the old buckets and their private titles in
+    the tree. A unit test cannot prove QGIS honours it, but it can stop
+    the flag silently disappearing.
+    """
+
+    def test_connection_and_bucket_nodes_ask_for_a_rebuild(
+        self, items_mod: ModuleType
+    ) -> None:
+        from gratisgis_qgis.settings import ConnectionStore
+
+        flag = items_mod.QgsDataItem.RefreshChildrenWhenItemIsRefreshed
+        store = ConnectionStore()
+        connection = items_mod.ConnectionItem(
+            None, type("_S", (), {"get": lambda _s, _n: None})(), "demo"
+        )
+        bucket = items_mod.BucketItem(
+            None, store, "demo", kind=items_mod.BucketKind.MINE
+        )
+        assert connection.capabilities_v2 & flag
+        assert bucket.capabilities_v2 & flag
 
 
 class TestDropToPublish:

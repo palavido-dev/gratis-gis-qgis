@@ -29,6 +29,7 @@ items, the signed-in surface (/api/ogc) for everything else.
 """
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import quote
 
 from qgis.core import (  # type: ignore[import-not-found]
@@ -110,6 +111,34 @@ _BROWSER_CAP_FAST = resolve_enum(
     (getattr(Qgis, "BrowserItemCapability", None) if Qgis else None, "Fast"),
     (QgsDataItem, "Fast"),
 )
+
+
+def _optional_refresh_cap() -> Any:
+    """``RefreshChildrenWhenItemIsRefreshed`` (QGIS 3.26+), or None.
+
+    Without it, refreshing a node keeps any child whose path still
+    matches and does not rebuild that child's own children, so signing
+    out left the old buckets and their private titles in the tree.
+    Older QGIS has no such flag and simply keeps the old behaviour.
+    """
+    try:
+        return resolve_enum(
+            (
+                getattr(Qgis, "BrowserItemCapability", None) if Qgis else None,
+                "RefreshChildrenWhenItemIsRefreshed",
+            ),
+            (QgsDataItem, "RefreshChildrenWhenItemIsRefreshed"),
+        )
+    except AttributeError:
+        return None
+
+
+def _caps_with_refresh(base: Any) -> Any:
+    """``base`` plus the refresh-children flag when this QGIS has it."""
+    extra = _optional_refresh_cap()
+    return base if extra is None else base | extra
+
+
 _POPULATED_STATE = resolve_enum(
     (getattr(Qgis, "BrowserItemState", None) if Qgis else None, "Populated"),
     (QgsDataItem, "Populated"),
@@ -199,7 +228,9 @@ class ConnectionItem(QgsDataCollectionItem):
         )
         self._store = store
         self._name = name
-        self.setCapabilitiesV2(_BROWSER_CAP_FERTILE | _BROWSER_CAP_FAST)
+        self.setCapabilitiesV2(
+            _caps_with_refresh(_BROWSER_CAP_FERTILE | _BROWSER_CAP_FAST)
+        )
 
     @property
     def profile(self) -> ConnectionProfile | None:
@@ -379,7 +410,7 @@ class BucketItem(QgsDataCollectionItem):
         self._store = store
         self._name = name
         self._kind = kind
-        self.setCapabilitiesV2(_BROWSER_CAP_FERTILE)
+        self.setCapabilitiesV2(_caps_with_refresh(_BROWSER_CAP_FERTILE))
 
     # ----- drop-to-publish (My Content only) -----
     #

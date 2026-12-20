@@ -7,6 +7,18 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [1.0.5] - 2026-12-20
+
+### Fixed
+
+- **Browser tree after sign in or out.** Refreshing the GratisGIS root
+  kept the old connection and bucket nodes (QGIS keeps a child whose
+  path still matches), so private titles stayed listed. The connection
+  and bucket nodes now ask QGIS to rebuild their children when
+  refreshed (QGIS 3.26 and newer). The refresh also checks the tree
+  can find the GratisGIS node. The playbook now describes the single
+  "No saved sign-in" message the connection shows.
+
 ## [1.0.4] - 2026-12-20
 
 ### Fixed

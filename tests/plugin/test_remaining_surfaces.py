@@ -161,6 +161,22 @@ class TestBrowserRefresh:
         assert mod.refresh_browser_tree() is True
         assert calls == ["RELOAD"]
 
+    def test_a_root_the_model_cannot_find_falls_back_to_reload(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """refresh(path) does nothing, silently, for an unknown path."""
+        calls: list[str] = []
+        model = SimpleNamespace(
+            refresh=calls.append,
+            findPath=lambda _p: SimpleNamespace(isValid=lambda: False),
+            reload=lambda: calls.append("RELOAD"),
+        )
+        mod = self._install(
+            monkeypatch, SimpleNamespace(browserModel=lambda: model)
+        )
+        assert mod.refresh_browser_tree() is True
+        assert calls == ["RELOAD"]
+
     def test_a_refresh_that_raises_still_tries_reload(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
