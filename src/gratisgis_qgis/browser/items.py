@@ -29,6 +29,7 @@ items, the signed-in surface (/api/ogc) for everything else.
 """
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import quote
 
 from qgis.core import (  # type: ignore[import-not-found]
