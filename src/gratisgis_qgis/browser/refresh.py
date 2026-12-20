@@ -70,10 +70,6 @@ def refresh_browser_tree() -> bool:
             if _path_is_known(model):
                 refresh(ROOT_PATH)
                 _log.debug("browser refresh: refreshed %s", ROOT_PATH)
-                # QGIS skips a node that is mid-populate, which is
-                # where a sign-in or sign-out dialog usually leaves
-                # it. Ask once more after the event loop has settled.
-                _refresh_again_shortly(refresh)
                 return True
             _log.debug("browser refresh: %s not found in the model", ROOT_PATH)
         except Exception:
@@ -105,20 +101,3 @@ def _path_is_known(model: object) -> bool:
         return bool(index.isValid())
     except Exception:
         return True
-
-
-def _refresh_again_shortly(refresh: object) -> None:
-    """Repeat the refresh once, a moment later. Never raises."""
-    try:
-        from qgis.PyQt.QtCore import QTimer  # type: ignore[import-not-found]
-
-        QTimer.singleShot(750, lambda: _refresh_quietly(refresh))
-    except Exception:
-        _log.debug("browser refresh: no timer for the second pass", exc_info=True)
-
-
-def _refresh_quietly(refresh: object) -> None:
-    try:
-        refresh(ROOT_PATH)  # type: ignore[operator]
-    except Exception:
-        _log.debug("browser refresh: second pass failed", exc_info=True)
