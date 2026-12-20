@@ -15,7 +15,9 @@ for the client library; the QGIS plugin uses its own version line in
   QGIS 4 a signed-in feature layer could come up as "Unavailable
   layer". Layers added from search or an opened map now fall back to
   the portal's fast tiles (no attribute table) and say so, and QGIS's
-  own reason for refusing is written to the plugin log.
+  own reason for refusing is written to the plugin log. Adding a
+  layer from the **Browser tree** is not covered: QGIS adds that one
+  itself, so it can still arrive as "Unavailable layer".
 - **Publish project as map** no longer reports layers added from the
   same signed-in portal as "not one on the portal you are publishing
   to".

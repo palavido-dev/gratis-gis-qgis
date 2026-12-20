@@ -328,6 +328,15 @@ class GratisGISSearchDock(QDockWidget):
         twin = tile_twin_uri(target.uri)
         if twin is None:
             return
+        # QGIS 4 adds the refused layer anyway, marked unavailable.
+        # Take it out first so the user does not end up with two.
+        if failed is not None:
+            try:
+                from qgis.core import QgsProject  # type: ignore[import-not-found]
+
+                QgsProject.instance().removeMapLayer(failed.id())
+            except Exception:
+                _log.debug("could not remove the refused layer", exc_info=True)
         tiles = self._iface.addVectorTileLayer(twin, target.name)
         if tiles is not None and getattr(tiles, "isValid", lambda: True)():
             self._iface.messageBar().pushInfo(

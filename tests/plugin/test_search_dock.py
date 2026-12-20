@@ -279,8 +279,23 @@ class TestAddTarget:
         assert calls[0] == ("vector", ("url='x' typename='y'", "Parcels", "OAPIF"))
 
     def test_a_refused_signed_in_feature_layer_falls_back_to_tiles(
-        self, mod: ModuleType
+        self, mod: ModuleType, monkeypatch: Any
     ) -> None:
+        from tests.plugin.conftest import install_qgis_stub
+
+        removed: list[str] = []
+        install_qgis_stub(
+            monkeypatch,
+            {
+                "qgis.core": {
+                    "QgsProject": SimpleNamespace(
+                        instance=lambda: SimpleNamespace(
+                            removeMapLayer=removed.append
+                        )
+                    )
+                }
+            },
+        )
         from gratisgis_qgis.browser.uris import authed_oapif_uri
         from gratisgis_qgis.layer_targets import LayerTarget
 
@@ -288,6 +303,7 @@ class TestAddTarget:
         notes: list[str] = []
         invalid = SimpleNamespace(
             isValid=lambda: False,
+            id=lambda: "broken-id",
             error=lambda: SimpleNamespace(summary=lambda: "refused"),
         )
         def add_tiles(*a: Any) -> Any:
@@ -311,6 +327,7 @@ class TestAddTarget:
         )
         assert calls and "/api/items/i/layers/l/tile/" in calls[0][1][0]
         assert notes and "attribute table" in notes[0]
+        assert removed == ["broken-id"]
 
 
 class TestStaleSearchResults:
