@@ -398,7 +398,9 @@ def read_clone_source(gpkg_path: str) -> PortalLayerRef | None:
     except sqlite3.Error:
         # An ordinary GeoPackage simply has no such table; that is the
         # expected path here, not an error worth surfacing.
-        _log.debug("no clone-source table in %s", gpkg_path, exc_info=True)
+        # No traceback: this is the normal answer for most files and a
+        # full stack on every probe only fills the log.
+        _log.debug("no clone-source table in %s", gpkg_path)
         return None
     if not row:
         return None

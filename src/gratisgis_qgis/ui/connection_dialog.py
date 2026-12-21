@@ -577,7 +577,8 @@ def _signed_out(profile: ConnectionProfile) -> ConnectionProfile:
         "signing out of %s (layer authcfg %s, api key %s)",
         profile.name,
         profile.layer_authcfg_id or "none",
-        profile.api_key_id or "none",
+        # Last four only: logs get pasted into bug reports.
+        f"...{profile.api_key_id[-4:]}" if profile.api_key_id else "none",
     )
     if not clear_api_header_credential(
         profile.layer_authcfg_id, name=f"GratisGIS layers: {profile.name}"

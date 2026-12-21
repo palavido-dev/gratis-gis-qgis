@@ -320,10 +320,13 @@ class GratisGISSearchDock(QDockWidget):
         """
         from ..browser.uris import tile_twin_uri
 
+        reason = ""
         try:
             reason = failed.error().summary() if failed is not None else "no layer"
         except Exception:  # pragma: no cover - older API
-            reason = "unknown"
+            reason = ""
+        if not reason:
+            reason = "QGIS gave no reason"
         _log.warning("OAPIF layer %s did not open: %s", target.name, reason)
         twin = tile_twin_uri(target.uri)
         if twin is None:
