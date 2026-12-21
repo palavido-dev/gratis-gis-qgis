@@ -7,6 +7,17 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [1.0.6] - 2026-12-21
+
+### Fixed
+
+- Sign-out no longer writes the layer API key id in full to the plugin
+  log (last four characters only), since logs get pasted into reports.
+- Checking a GeoPackage that is not a clone no longer logs a full
+  traceback each time.
+- When QGIS refuses a signed-in layer with no message, the log now says
+  so instead of ending after the colon.
+
 ## [1.0.5] - 2026-12-20
 
 ### Fixed
