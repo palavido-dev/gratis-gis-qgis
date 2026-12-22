@@ -90,7 +90,7 @@ from ..offline.reader import (
     read_local_features,
 )
 from ..offline.sync_state import Conflict, find_conflicts, plan_local_changes
-from ..portal import get_client
+from ..portal import can_edit_item, get_client
 from ..settings import ConnectionStore
 from ..tasks import TaskHandle, format_error, run_in_task
 
@@ -285,6 +285,19 @@ class PushEditsDialog(QDialog):
             QMessageBox.warning(self, "Connection not ready", "Sign in first.")
             return
         self._target_profile_name = profile_name
+
+        # Before anything is stamped, compared or sent: a view-only user
+        # gets one clear message, not a conflict dialog followed by one
+        # identical failure per change. One quick request, like the
+        # conflict check below; an unknown answer never blocks.
+        if can_edit_item(profile, self._target_item_id) is False:
+            QMessageBox.warning(
+                self,
+                "You cannot edit this layer",
+                "You can view this layer but not edit it, so nothing was "
+                "sent. Ask the layer's owner for edit access.",
+            )
+            return
 
         ok_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         ok_button.setEnabled(False)

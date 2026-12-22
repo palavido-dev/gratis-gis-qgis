@@ -128,6 +128,16 @@ def test_get_returns_full_item_envelope() -> None:
     assert item.license == "CC-BY-4.0"
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [({"canEdit": True}, True), ({"canEdit": False}, False), ({}, None), ([], None)],
+)
+def test_can_edit_reads_the_portals_own_answer(body: object, expected: object) -> None:
+    transport = FakeTransport().add(json_response(body))
+    assert _endpoint(transport).can_edit("abc") is expected
+    assert path_of(transport.requests[0]) == "/api/items/abc/permissions"
+
+
 def test_create_posts_full_envelope() -> None:
     transport = FakeTransport().add(json_response(_item_payload("new")))
     result = _endpoint(transport).create(

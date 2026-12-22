@@ -428,6 +428,25 @@ class TestFormatError:
         assert "Sign in again" in text
         assert "GratisGIS > Connections" in text
 
+    def test_a_403_shows_the_portals_reason_not_sign_in_advice(self) -> None:
+        from gratisgis_client import AuthError
+
+        text = format_error(
+            AuthError(
+                "Portal POST /items/x failed: HTTP 403",
+                status=403,
+                body={"message": "You do not have edit permission on this item"},
+            )
+        )
+        assert "You do not have edit permission on this item" in text
+        assert "Sign in again from" not in text
+
+    def test_a_403_from_the_token_flow_keeps_the_sign_in_advice(self) -> None:
+        from gratisgis_client import AuthError
+
+        text = format_error(AuthError("Token refresh refused", status=403))
+        assert "Sign in again" in text
+
     def test_portal_error_includes_status_and_code(self) -> None:
         from gratisgis_client import PortalError
 

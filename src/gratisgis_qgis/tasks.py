@@ -194,6 +194,19 @@ def format_error(exc: BaseException) -> str:
     """
     if isinstance(exc, TaskCancelledError):
         return "Cancelled."
+    if (
+        isinstance(exc, AuthError)
+        and exc.status == 403
+        and str(exc).startswith("Portal ")
+    ):
+        # An API answer ("Portal POST /... failed: HTTP 403"), not a
+        # failed token refresh: the session is fine and the portal said
+        # no. Show its reason so nobody signs in again to fix a
+        # permissions problem.
+        from gratisgis_client.http import extract_message
+
+        reason = extract_message(exc.body) or "You do not have access to this."
+        return f"The portal refused this: {reason.rstrip('.')}. Signing in again will not change that."
     if isinstance(exc, AuthError):
         return (
             "Your session has expired or you lack access. "

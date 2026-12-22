@@ -122,3 +122,19 @@ def get_item(profile: ConnectionProfile, item_id: str) -> dict[str, Any] | None:
     except Exception:
         _log.exception("get_item failed for %s", item_id)
         return None
+
+
+def can_edit_item(profile: ConnectionProfile, item_id: str) -> bool | None:
+    """Whether this user may edit the item, or None when it cannot be told.
+
+    Never raises: the answer is advice shown before a clone or a sync,
+    and a failed lookup must not block either (the portal still decides
+    when the edits arrive).
+    """
+    if not profile.is_discovered or not profile.authcfg_id:
+        return None
+    try:
+        return get_client(profile).items.can_edit(item_id)
+    except Exception:
+        _log.debug("can_edit lookup failed for %s", item_id, exc_info=True)
+        return None

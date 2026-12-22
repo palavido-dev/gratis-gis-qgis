@@ -266,7 +266,7 @@ class PortalHttp:
         # doubled storage key in the raster publish presented as a bare
         # 400 for exactly this reason, when the portal had been
         # answering "Conversion failed: ..." all along.
-        detail = _extract_message(body)
+        detail = extract_message(body)
         if detail:
             message = f"{message} - {detail}"
         if status in (401, 403):
@@ -287,7 +287,7 @@ def _safe_json(response: TransportResponse) -> Any:
         return response.text
 
 
-def _extract_message(body: Any) -> str | None:
+def extract_message(body: Any) -> str | None:
     """Pull the human-readable reason out of a portal error body.
 
     The portal answers ``{statusCode, error, message}``, where

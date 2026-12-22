@@ -39,7 +39,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
 
 from gratisgis_client.models.item import ItemSummary, ItemType
 
-from ..browser.buckets import is_qgis_consumable
+from ..browser.buckets import ACCESS_LABELS, is_qgis_consumable
 from ..layer_targets import LayerTarget, resolve_layer_target
 from ..log import get_logger
 from ..portal import list_items
@@ -375,7 +375,10 @@ class GratisGISSearchDock(QDockWidget):
         dlg.exec()
 
 def _format_result_row(item: ItemSummary) -> str:
-    return f"{item.title}  -  {item.type}  ({item.access})"
+    # Same words as the Browser tooltip ("My organization", "Everyone"),
+    # so the two never read as disagreeing about one layer.
+    access = ACCESS_LABELS.get(item.access or "", item.access)
+    return f"{item.title}  -  {item.type}  ({access})"
 
 
 def _format_tooltip(item: ItemSummary) -> str:
