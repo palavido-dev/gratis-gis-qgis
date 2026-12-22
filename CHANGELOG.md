@@ -7,6 +7,32 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [1.0.8] - 2026-12-22
+
+### Fixed
+
+- **Sync could be pointed at the clone's own tables and delete the whole
+  portal layer.** Adding a clone through Add Vector Layer also loads the
+  plugin's `gratisgis_source` and `gratisgis_baseline` tables, and Sync
+  offered them as layers. Sync now lists only the layer's data table,
+  and refuses anything else at the moment of sending.
+- Sync sends only the table the layer was cloned into. A clip, an
+  "extract" or a "selected features only" saved into the same file copied
+  the portal id column and could be synced as the layer, deleting
+  everything it left out. New clones record their data table; for older
+  ones, Sync accepts a table only when it is the single candidate and
+  otherwise asks you to clone again.
+- Sync asks first when it would delete 3 or more features and that is a
+  tenth of the layer or more, or 25 or more of any layer, or when it
+  would delete and recreate a similar number (which loses ids, photos and
+  related records). It also refuses a layer with a filter on, because
+  hidden features looked deleted.
+- **A new feature in a clone could not be synced.** It was sent with the
+  GeoPackage's row number ("44") as its id, which the portal refused with
+  a server error. New rows now get a proper id, and the read-only
+  `_observation_id` column is no longer sent.
+- Joined and virtual fields are no longer counted as edited attributes.
+
 ## [1.0.7] - 2026-12-22
 
 ### Fixed

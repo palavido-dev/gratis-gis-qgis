@@ -91,6 +91,12 @@ PORTAL_EDITED_AT_PROPERTY = "_edited_at"
 #: Where a feature's portal id may be found, after the top-level ``id``.
 #: ``_global_id`` is what the portal actually sends and was missing from
 #: the original list, which is worth keeping first here.
+#: Read-only columns that arrive with a clone's features. They stay in
+#: the hash (changing it would make every row of an older clone look
+#: edited) but are never written back: the portal sets them itself, and
+#: a new feature was sent with a null one.
+NEVER_SENT_PROPERTIES = frozenset({"_observation_id"})
+
 PORTAL_ID_FALLBACKS = ("_global_id", "id", "fid", "feature_id", "featureId")
 
 
@@ -329,7 +335,7 @@ def _user_properties(properties: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         key: _jsonable(value)
         for key, value in (properties or {}).items()
-        if key not in INTERNAL_PROPERTIES
+        if key not in INTERNAL_PROPERTIES and key not in NEVER_SENT_PROPERTIES
     }
 
 
