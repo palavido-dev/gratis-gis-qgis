@@ -12,7 +12,7 @@ Everything here targets the public demo at https://demo.gratisgis.org.
 ## Before you start
 
 1. **Check the version.** `Plugins > Manage and Install Plugins >
-   Installed`, find GratisGIS. It should read **1.0.6**.
+   Installed`, find GratisGIS. It should read **1.0.7**.
 2. **Check you are signed in.** `Plugins > GratisGIS > Manage GratisGIS
    connections...`. The row should show the portal and a signed-in
    state. If anything later fails with "Your session has expired",

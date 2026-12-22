@@ -90,7 +90,7 @@ from ..offline.reader import (
     read_local_features,
 )
 from ..offline.sync_state import Conflict, find_conflicts, plan_local_changes
-from ..portal import get_client
+from ..portal import can_edit_item, get_client
 from ..settings import ConnectionStore
 from ..tasks import TaskHandle, format_error, run_in_task
 
@@ -353,6 +353,16 @@ class PushEditsDialog(QDialog):
             failures: list[tuple[SyncOp, str]] = []
             created_ids: list[tuple[int, str]] = []
             attempted = 0
+            # Ask once up front. Without this every op came back as its
+            # own 403 and the user was told to sign in again.
+            if can_edit_item(profile, item_id) is False:
+                message = (
+                    "You can view this layer but not edit it, so nothing "
+                    "was sent. Ask the owner for edit access."
+                )
+                return _PushOutcome(
+                    [(op, message) for op in ops], 0, cancelled=False, created_ids=[]
+                )
             for i, op in enumerate(ops, start=1):
                 if handle.is_canceled():
                     # Return normally so the summary can report how

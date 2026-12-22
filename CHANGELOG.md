@@ -7,6 +7,22 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [1.0.7] - 2026-12-22
+
+### Fixed
+
+- **Sync with no edit permission.** A 403 from the portal now shows the
+  portal's own reason ("You do not have edit permission on this item")
+  instead of "Your session has expired", which sent people to sign in
+  again for nothing. A real expired session keeps the sign-in advice.
+- Sync now asks the portal up front whether you may edit the layer, and
+  stops with one clear message instead of failing every change.
+- Cloning a layer you can only view now warns that edits cannot be
+  synced back.
+- The Cloned message shows one kind of slash in the file path.
+- Search results use the same words as the Browser tooltip for who can
+  see a layer ("My organization", "Everyone", "Only me").
+
 ## [1.0.6] - 2026-12-21
 
 ### Fixed

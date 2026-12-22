@@ -70,6 +70,17 @@ class ItemsEndpoint:
         body = self._http.request_json("GET", f"/items/{item_id}")
         return Item.from_api(body)
 
+    def can_edit(self, item_id: str) -> bool | None:
+        """Whether the signed-in user may edit this item's data.
+
+        Reads the portal's own decision (``GET /items/:id/permissions``)
+        rather than guessing from ownership. ``None`` when the answer is
+        not a plain boolean, so callers can treat "unknown" as "try it".
+        """
+        body = self._http.request_json("GET", f"/items/{item_id}/permissions")
+        value = body.get("canEdit") if isinstance(body, dict) else None
+        return value if isinstance(value, bool) else None
+
     def create(
         self,
         *,

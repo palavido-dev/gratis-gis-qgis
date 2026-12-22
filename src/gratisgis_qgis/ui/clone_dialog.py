@@ -79,7 +79,7 @@ from ..offline.reader import (
     portal_edited_stamps,
     read_local_features,
 )
-from ..portal import get_client
+from ..portal import can_edit_item, get_client
 from ..qgis_compat import resolve_enum
 from ..settings import ConnectionStore
 from ..tasks import format_error, run_in_task
@@ -308,15 +308,18 @@ class CloneToGeoPackageDialog(QDialog):
         layer_name = layer.name()
 
         def download(_handle):
-            return get_client(profile).features.download_geojson(
+            body = get_client(profile).features.download_geojson(
                 item_id=item_id, layer_id=layer_id
             )
+            return body, can_edit_item(profile, item_id)
 
-        def done(body) -> None:
+        def done(result) -> None:
             if self._closed:
                 return
+            body, can_edit = result
             self._write_and_load(
-                body, target=target, layer_name=layer_name, source=ref
+                body, target=target, layer_name=layer_name, source=ref,
+                can_edit=can_edit,
             )
 
         def failed(exc: BaseException) -> None:
@@ -378,6 +381,7 @@ class CloneToGeoPackageDialog(QDialog):
         target: CloneTarget,
         layer_name: str,
         source: PortalLayerRef,
+        can_edit: bool | None = None,
     ) -> None:
         # The GeoPackage write and layer registration use QGIS API
         # objects, so they stay on the GUI thread; only the network
@@ -458,7 +462,15 @@ class CloneToGeoPackageDialog(QDialog):
         QMessageBox.information(
             self,
             "Cloned",
-            f"{count} feature(s) written to:\n{target.gpkg_path}",
+            f"{count} feature(s) written to:\n"
+            f"{os.path.normpath(target.gpkg_path)}"
+            + (
+                "\n\nYou can view this layer but not edit it, so changes "
+                "you make to this copy cannot be synced back. Ask the "
+                "owner for edit access first."
+                if can_edit is False
+                else ""
+            ),
         )
         self.accept()
 

@@ -80,7 +80,7 @@ class TestResultFormatting:
         self, mod: ModuleType
     ) -> None:
         row = mod._format_result_row(_item())
-        assert "Parcels" in row and "data_layer" in row and "private" in row
+        assert "Parcels" in row and "data_layer" in row and "Only me" in row
 
     def test_the_tooltip_carries_the_optional_fields_when_present(
         self, mod: ModuleType
