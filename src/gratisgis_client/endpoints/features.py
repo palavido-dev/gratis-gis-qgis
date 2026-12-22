@@ -162,8 +162,13 @@ class FeaturesEndpoint:
         feature_id: str,
         geometry: dict[str, Any] | None = None,
         properties: dict[str, Any] | None = None,
+        base_observation_id: str | None = None,
     ) -> UpdateResult:
         """Patch a single feature.
+
+        ``base_observation_id`` is the feature's ``_observation_id`` as
+        last read. When the feature has moved on, the portal answers 409
+        (``ConflictError``) instead of writing over the newer edit.
 
         Pass ``geometry`` or ``properties`` (or both). Omitting a
         field leaves it unchanged: don't send an explicit None
@@ -175,6 +180,8 @@ class FeaturesEndpoint:
             body["geometry"] = geometry
         if properties is not None:
             body["properties"] = properties
+        if base_observation_id:
+            body["baseObservationId"] = base_observation_id
         out = self._http.request_json(
             "PATCH",
             f"/items/{item_id}/layers/{layer_id}/features/{feature_id}",
@@ -188,11 +195,19 @@ class FeaturesEndpoint:
         item_id: str,
         layer_id: str,
         feature_id: str,
+        base_observation_id: str | None = None,
     ) -> None:
-        """Soft-delete a single feature (204 No Content on success)."""
+        """Soft-delete a single feature (204 No Content on success).
+
+        ``base_observation_id`` works as on ``update``: a feature that
+        has changed since is not deleted, and the portal answers 409.
+        """
         self._http.request_json(
             "DELETE",
             f"/items/{item_id}/layers/{layer_id}/features/{feature_id}",
+            json={"baseObservationId": base_observation_id}
+            if base_observation_id
+            else None,
         )
 
     def download_geojson(

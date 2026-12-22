@@ -86,6 +86,55 @@ class TestApplyOpReturnsCreatedId:
         assert dialog_mod._apply_op(client, item_id="i", layer_id="l", op=op) is None
 
 
+class TestBaseHeads:
+    def _client(self) -> SimpleNamespace:
+        calls: list[tuple[str, dict[str, Any]]] = []
+
+        def update(**kwargs: Any) -> None:
+            calls.append(("update", kwargs))
+
+        def delete(**kwargs: Any) -> None:
+            calls.append(("delete", kwargs))
+
+        return SimpleNamespace(
+            features=SimpleNamespace(update=update, delete=delete), _calls=calls
+        )
+
+    def test_update_and_delete_carry_the_head(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        client = self._client()
+        heads = {"a": "obs-a", "b": "obs-b"}
+        up = SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={"k": 1})
+        de = SyncOp(kind="delete", qgis_fid=2, portal_id="b")
+        dialog_mod._apply_op(client, item_id="i", layer_id="l", op=up, base_heads=heads)
+        dialog_mod._apply_op(client, item_id="i", layer_id="l", op=de, base_heads=heads)
+        assert client._calls[0][1]["base_observation_id"] == "obs-a"
+        assert client._calls[1][1]["base_observation_id"] == "obs-b"
+
+    def test_unknown_row_sends_no_base(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        client = self._client()
+        up = SyncOp(kind="update", qgis_fid=1, portal_id="zz", properties={"k": 1})
+        dialog_mod._apply_op(client, item_id="i", layer_id="l", op=up, base_heads={})
+        assert client._calls[0][1]["base_observation_id"] is None
+
+
+def test_portal_observation_ids() -> None:
+    from gratisgis_qgis.offline.reader import portal_observation_ids
+
+    body = {
+        "features": [
+            {"id": "a", "properties": {"_observation_id": "o1"}},
+            {"properties": {"_global_id": "b", "_observation_id": "o2"}},
+            {"id": "c", "properties": {}},
+        ]
+    }
+    assert portal_observation_ids(body) == {"a": "o1", "b": "o2"}
+    assert portal_observation_ids(None) == {}
+
+
 class _FakeField:
     def __init__(self, name: str) -> None:
         self._name = name
@@ -257,3 +306,49 @@ class TestViewOnlyUser:
         dlg._on_push()
         assert shown == ["You cannot edit this layer"]
         assert touched == []
+
+
+class TestOverwriteKeepsTheVersion:
+    """Choosing "Overwrite with mine" still guards against newer edits."""
+
+    def _fake_box(self, choose: str) -> type:
+        class _Box:
+            Icon = SimpleNamespace(Warning=0)
+            ButtonRole = SimpleNamespace(DestructiveRole=0, AcceptRole=1)
+            StandardButton = SimpleNamespace(Cancel=2)
+
+            def __init__(self, *_a: Any) -> None:
+                self._buttons: dict[str, object] = {}
+                self._n = 0
+
+            def setIcon(self, *_a: Any) -> None: ...
+            def setWindowTitle(self, *_a: Any) -> None: ...
+            def setText(self, *_a: Any) -> None: ...
+            def setInformativeText(self, *_a: Any) -> None: ...
+            def exec(self) -> None: ...
+
+            def addButton(self, label: Any, *_r: Any) -> object:
+                btn = object()
+                self._buttons[str(label)] = btn
+                return btn
+
+            def clickedButton(self) -> object:
+                return self._buttons[choose]
+
+        return _Box
+
+    def test_overwrite_rows_keep_their_base(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import Conflict
+
+        monkeypatch.setattr(
+            dialog_mod, "QMessageBox", self._fake_box("Overwrite with mine")
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._base_heads = {"a": "obs-a", "b": "obs-b"}
+        ops = [SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={"k": 1})]
+        conflicts = [Conflict("a", 1, "update", "changed")]
+        assert dlg._resolve_conflicts(ops, conflicts) == ops
+        assert dlg._base_heads == {"a": "obs-a", "b": "obs-b"}
