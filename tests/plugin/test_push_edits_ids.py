@@ -621,3 +621,97 @@ class TestReaderIdsAndFields:
             assert reader._properties_of(feature) == {"name": "a"}
         finally:
             mp.undo()
+
+
+class TestPartialBaseline:
+    """After a sync where only some changes landed, only those move."""
+
+    def test_only_what_succeeded_moves_the_baseline(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import BaselineEntry, LocalFeature
+
+        def entry(tag: str, stamp: str | None = "t0") -> BaselineEntry:
+            return BaselineEntry(attr_hash=tag, geom_hash=tag, portal_edited_at=stamp)
+
+        def local(gid: str, tag: str) -> LocalFeature:
+            return LocalFeature(
+                qgis_fid=1,
+                global_id=gid,
+                attr_hash=tag,
+                geom_hash=tag,
+                geometry=None,
+                properties={},
+            )
+
+        baseline = {"a": entry("a0"), "b": entry("b0"), "c": entry("c0")}
+        live = [local("a", "a1"), local("b", "b1"), local("d", "d1")]
+        succeeded = [
+            SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={"k": 1}),
+            SyncOp(kind="delete", qgis_fid=None, portal_id="c"),
+            SyncOp(kind="create", qgis_fid=-1, portal_id="d", properties={}),
+        ]
+        # The portal's fresh stamps for what it now holds.
+        stamps = {"a": "t1", "b": "t0", "d": "t2"}
+        out = dialog_mod.merge_partial_baseline(baseline, live, stamps, succeeded)
+
+        assert set(out) == {"a", "b", "d"}  # c deleted, d added
+        assert out["a"].attr_hash == "a1" and out["a"].portal_edited_at == "t1"
+        assert out["d"].attr_hash == "d1" and out["d"].portal_edited_at == "t2"
+        # b's update failed: still the old entry, so it stays pending.
+        assert out["b"] == baseline["b"]
+
+    def test_nothing_succeeded_changes_nothing(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_qgis.offline.sync_state import BaselineEntry
+
+        baseline = {"a": BaselineEntry("x", "y", "t")}
+        assert dialog_mod.merge_partial_baseline(baseline, [], {}, []) == baseline
+
+
+class TestDeleteOfAFeatureAlreadyGone:
+    """A delete whose goal state is already reached is a success."""
+
+    def _client(self, message: str | None, raises: bool = True) -> Any:
+        from gratisgis_client.errors import NotFoundError
+
+        def delete(**_k: Any) -> None:
+            if raises:
+                body = {"statusCode": 404, "message": message} if message else None
+                raise NotFoundError(message or "Not found", status=404, body=body)
+
+        return SimpleNamespace(features=SimpleNamespace(delete=delete))
+
+    def _op(self) -> Any:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        return SyncOp(kind="delete", qgis_fid=None, portal_id="gone")
+
+    def test_feature_not_found_counts_as_done(self, dialog_mod: ModuleType) -> None:
+        client = self._client("Feature not found")
+        assert (
+            dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
+            is None
+        )
+
+    @pytest.mark.parametrize(
+        "message", ["Layer not found", "Item not found", "Not Found", None]
+    )
+    def test_a_missing_layer_or_item_still_fails(
+        self, dialog_mod: ModuleType, message: str | None
+    ) -> None:
+        from gratisgis_client.errors import NotFoundError
+
+        client = self._client(message)
+        with pytest.raises(NotFoundError):
+            dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
+
+    def test_other_errors_still_fail(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_client.errors import PortalError
+
+        def delete(**_k: Any) -> None:
+            raise PortalError("boom", status=500, body=None)
+
+        client = SimpleNamespace(features=SimpleNamespace(delete=delete))
+        with pytest.raises(PortalError):
+            dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
