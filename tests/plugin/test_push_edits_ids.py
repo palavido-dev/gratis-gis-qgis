@@ -379,6 +379,8 @@ class TestWipeGuards:
             (2, 2, False),  # too few to be a wipe
             (3, 100, False),  # a normal clean-up
             (5, 0, False),  # no baseline to compare with
+            (25, 1000, True),  # a big layer still asks for a big delete
+            (24, 1000, False),
         ],
     )
     def test_mass_delete_warning(
@@ -387,7 +389,7 @@ class TestWipeGuards:
         text = dialog_mod.mass_delete_warning(self._ops(deletes), size)
         assert (text is not None) is warns
         if text:
-            assert str(deletes) in text and str(size) in text
+            assert str(deletes) in text
 
     def _dialog(
         self,

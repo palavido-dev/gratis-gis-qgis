@@ -756,6 +756,10 @@ INTERNAL_CLONE_TABLES = frozenset({CLONE_SOURCE_TABLE, BASELINE_TABLE})
 #: at least half of what the clone started with.
 MASS_DELETE_MIN = 3
 
+#: A plan this large asks first however big the layer is, so a big
+#: layer cannot lose 49 percent with no prompt.
+MASS_DELETE_ALWAYS_ASK = 25
+
 
 def mass_delete_warning(ops: list[SyncOp], baseline_size: int) -> str | None:
     """Words for the confirmation shown before a plan deletes most of a layer.
@@ -766,15 +770,17 @@ def mass_delete_warning(ops: list[SyncOp], baseline_size: int) -> str | None:
     seen by a person before it is sent. Returns None for a normal plan.
     """
     deletes = sum(1 for op in ops if op.kind == "delete")
-    if deletes < MASS_DELETE_MIN or baseline_size <= 0:
+    big = deletes >= MASS_DELETE_ALWAYS_ASK
+    most = deletes >= MASS_DELETE_MIN and baseline_size > 0 and deletes * 2 >= baseline_size
+    if not (big or most):
         return None
-    if deletes * 2 < baseline_size:
-        return None
+    of = f" of the {baseline_size} features this layer started with" if baseline_size > 0 else ""
     return (
-        f"This sync would delete {deletes} of the {baseline_size} features "
-        "this layer started with, for everyone who uses the portal layer.\n\n"
-        "That usually means the layer was opened without its data, or a "
-        "filter is hiding features. Only continue if you really removed them."
+        f"This sync would delete {deletes}{of}, "
+        "for everyone who uses the portal layer.\n\n"
+        "If you did not remove that many, the layer may have been opened "
+        "without its data, or a filter is hiding features. Only continue "
+        "if you really removed them."
     )
 
 
