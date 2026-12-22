@@ -733,24 +733,62 @@ class TestPartialSyncThenResync:
         baseline: dict[str, Any],
         client: Any,
     ) -> tuple[list[Any], list[Any], dict[str, Any]]:
+        """One sync through the shipped push loop and the shipped finish step.
+
+        The loop is ``push_ops`` and the end of the sync is the dialog's
+        own ``_finish_push``; only the QGIS and disk edges are stubbed, so
+        a regression in either shows up here.
+        """
         from gratisgis_qgis.edit.sync import build_sync_plan
         from gratisgis_qgis.offline.sync_state import plan_local_changes
 
         ops = build_sync_plan(plan_local_changes(live, baseline)).ops
-        succeeded: list[Any] = []
-        failed: list[Any] = []
-        for op in ops:
-            try:
-                dialog_mod._apply_op(client, item_id="i", layer_id="l", op=op)
-            except Exception:
-                failed.append(op)
-            else:
-                succeeded.append(op)
-        stamps = {f.global_id: "t1" for f in live if f.global_id}
-        new_baseline = dialog_mod.merge_partial_baseline(
-            baseline, live, stamps, succeeded
+        outcome = dialog_mod.push_ops(
+            client,
+            ops,
+            item_id="i",
+            layer_id="l",
+            base_heads={},
+            is_canceled=lambda: False,
+            set_progress=lambda _pct: None,
         )
-        return ops, failed, new_baseline
+        store = {"baseline": baseline}
+        stamps = {f.global_id: "t1" for f in live if f.global_id}
+
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._push_task = object()
+        dlg._plan = None
+        dlg._layer_combo = SimpleNamespace(setEnabled=lambda _v: None)
+        dlg._connection_combo = SimpleNamespace(setEnabled=lambda _v: None)
+        dlg._summary_label = SimpleNamespace(setText=lambda _t: None)
+        dlg.accept = lambda: None  # type: ignore[method-assign]
+
+        def partial(_p: Any, _l: Any, _g: Any, _i: Any, _li: Any, succeeded: Any) -> None:
+            store["baseline"] = dialog_mod.merge_partial_baseline(
+                store["baseline"], live, stamps, succeeded
+            )
+
+        def full(*_a: Any) -> None:
+            store["baseline"] = dialog_mod.merge_partial_baseline(
+                store["baseline"], live, stamps, outcome.succeeded
+            )
+
+        for name in ("warning", "information", "critical"):
+            setattr(dialog_mod.QMessageBox, name, staticmethod(lambda *_a: None))
+        dlg._refresh_baseline_partial = partial  # type: ignore[method-assign]
+        dlg._refresh_baseline = full  # type: ignore[method-assign]
+        dlg._finish_push(
+            outcome,
+            ops=ops,
+            ok_button=SimpleNamespace(setEnabled=lambda _v: None),
+            is_clone=True,
+            gpkg_path="/tmp/clone.gpkg",
+            profile=None,
+            layer=None,
+            item_id="i",
+            layer_id="l",
+        )
+        return ops, [op for op, _msg in outcome.failures], store["baseline"]
 
     def test_second_sync_sends_only_what_failed(self, dialog_mod: ModuleType) -> None:
         from gratisgis_client.errors import NotFoundError, PortalError
@@ -834,3 +872,141 @@ class TestPartialSyncThenResync:
         # Third sync: nothing left to send.
         ops3, _failed3, _ = self._sync(dialog_mod, live, baseline2, make_client(False))
         assert ops3 == []
+
+
+class TestPushLoopAndFinish:
+    """The shipped loop records successes, and the dialog acts on them."""
+
+    def _client(self, fail_ids: set[str]) -> Any:
+        from gratisgis_client.errors import PortalError
+
+        def update(**k: Any) -> None:
+            if k["feature_id"] in fail_ids:
+                raise PortalError("boom", status=500, body=None)
+
+        return SimpleNamespace(features=SimpleNamespace(update=update))
+
+    def _ops(self) -> list[Any]:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        return [
+            SyncOp(kind="update", qgis_fid=i, portal_id=f"p{i}", properties={"k": 1})
+            for i in range(3)
+        ]
+
+    def test_loop_records_what_landed_and_what_failed(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        ops = self._ops()
+        out = dialog_mod.push_ops(
+            self._client({"p1"}),
+            ops,
+            item_id="i",
+            layer_id="l",
+            base_heads={},
+            is_canceled=lambda: False,
+            set_progress=lambda _p: None,
+        )
+        assert [o.portal_id for o in out.succeeded] == ["p0", "p2"]
+        assert [o.portal_id for o, _m in out.failures] == ["p1"]
+        assert out.attempted == 3 and not out.cancelled
+
+    def test_cancel_keeps_what_was_already_sent(self, dialog_mod: ModuleType) -> None:
+        ops = self._ops()
+        calls = {"n": 0}
+
+        def cancelled() -> bool:
+            calls["n"] += 1
+            return calls["n"] > 1  # after the first op
+
+        out = dialog_mod.push_ops(
+            self._client(set()),
+            ops,
+            item_id="i",
+            layer_id="l",
+            base_heads={},
+            is_canceled=cancelled,
+            set_progress=lambda _p: None,
+        )
+        assert out.cancelled and out.attempted == 1
+        assert [o.portal_id for o in out.succeeded] == ["p0"]
+
+    def _dialog(self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Any:
+        calls: list[tuple[str, Any]] = []
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._push_task = object()
+        dlg._plan = None
+        dlg._layer_combo = SimpleNamespace(setEnabled=lambda _v: None)
+        dlg._connection_combo = SimpleNamespace(setEnabled=lambda _v: None)
+        dlg._summary_label = SimpleNamespace(setText=lambda _t: None)
+        dlg.accept = lambda: calls.append(("accept", None))  # type: ignore[method-assign]
+        dlg._refresh_baseline_partial = (  # type: ignore[method-assign]
+            lambda *a: calls.append(("partial", a[-1]))
+        )
+        dlg._refresh_baseline = lambda *a: calls.append(("full", None))  # type: ignore[method-assign]
+        for name in ("warning", "information", "critical"):
+            monkeypatch.setattr(
+                dialog_mod.QMessageBox,
+                name,
+                staticmethod(lambda *_a: None),
+                raising=False,
+            )
+        dlg._calls = calls
+        return dlg
+
+    def _finish(self, dlg: Any, dialog_mod: ModuleType, outcome: Any, is_clone: bool = True) -> None:
+        dlg._finish_push(
+            outcome,
+            ops=self._ops(),
+            ok_button=SimpleNamespace(setEnabled=lambda _v: None),
+            is_clone=is_clone,
+            gpkg_path="/tmp/c.gpkg" if is_clone else None,
+            profile=None,
+            layer=None,
+            item_id="i",
+            layer_id="l",
+        )
+
+    def test_a_partial_failure_moves_the_baseline_for_what_landed(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ops = self._ops()
+        outcome = dialog_mod._PushOutcome(
+            failures=[(ops[1], "boom")], attempted=3, cancelled=False, succeeded=[ops[0], ops[2]]
+        )
+        dlg = self._dialog(dialog_mod, monkeypatch)
+        self._finish(dlg, dialog_mod, outcome)
+        assert dlg._calls == [("partial", [ops[0], ops[2]])]
+
+    def test_a_cancel_also_moves_it(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ops = self._ops()
+        outcome = dialog_mod._PushOutcome(
+            failures=[], attempted=1, cancelled=True, succeeded=[ops[0]]
+        )
+        dlg = self._dialog(dialog_mod, monkeypatch)
+        self._finish(dlg, dialog_mod, outcome)
+        assert dlg._calls == [("partial", [ops[0]])]
+
+    def test_full_success_refreshes_everything_and_closes(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ops = self._ops()
+        outcome = dialog_mod._PushOutcome(
+            failures=[], attempted=3, cancelled=False, succeeded=ops
+        )
+        dlg = self._dialog(dialog_mod, monkeypatch)
+        self._finish(dlg, dialog_mod, outcome)
+        assert dlg._calls == [("full", None), ("accept", None)]
+
+    def test_a_live_layer_has_no_baseline_to_move(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ops = self._ops()
+        outcome = dialog_mod._PushOutcome(
+            failures=[(ops[1], "boom")], attempted=3, cancelled=False, succeeded=[ops[0]]
+        )
+        dlg = self._dialog(dialog_mod, monkeypatch)
+        self._finish(dlg, dialog_mod, outcome, is_clone=False)
+        assert dlg._calls == []

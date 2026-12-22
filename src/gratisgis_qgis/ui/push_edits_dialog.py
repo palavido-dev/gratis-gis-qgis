@@ -43,9 +43,9 @@ than a one-way push.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from qgis.core import (  # type: ignore[import-not-found]
     QgsFeature,
@@ -385,102 +385,28 @@ class PushEditsDialog(QDialog):
         heads = dict(self._base_heads)
 
         def push_all(handle: TaskHandle) -> _PushOutcome:
-            client = get_client(profile)
-            failures: list[tuple[SyncOp, str]] = []
-            created_ids: list[tuple[int, str]] = []
-            succeeded: list[SyncOp] = []
-            attempted = 0
-            for i, op in enumerate(ops, start=1):
-                if handle.is_canceled():
-                    # Return normally so the summary can report how
-                    # far the push got; ops already sent stay sent.
-                    return _PushOutcome(
-                        failures,
-                        attempted,
-                        cancelled=True,
-                        created_ids=created_ids,
-                        succeeded=succeeded,
-                    )
-                try:
-                    new_id = _apply_op(
-                        client,
-                        item_id=item_id,
-                        layer_id=layer_id,
-                        op=op,
-                        base_heads=heads,
-                    )
-                except ConflictError:
-                    _log.warning("op hit a newer portal edit: %s", op)
-                    failures.append((op, CHANGED_WHILE_SYNCING))
-                except Exception as e:  # pragma: no cover - defensive
-                    _log.exception("op failed: %s", op)
-                    failures.append((op, format_error(e)))
-                else:
-                    succeeded.append(op)
-                    if op.kind == "create" and new_id is not None and op.qgis_fid is not None:
-                        created_ids.append((op.qgis_fid, new_id))
-                attempted = i
-                handle.set_progress(i * 100.0 / len(ops))
-            return _PushOutcome(
-                failures,
-                attempted,
-                cancelled=False,
-                created_ids=created_ids,
-                succeeded=succeeded,
+            return push_ops(
+                get_client(profile),
+                ops,
+                item_id=item_id,
+                layer_id=layer_id,
+                base_heads=heads,
+                is_canceled=handle.is_canceled,
+                set_progress=handle.set_progress,
             )
 
         def done(outcome: _PushOutcome) -> None:
-            self._push_task = None
-            ok_button.setEnabled(True)
-            self._layer_combo.setEnabled(True)
-            self._connection_combo.setEnabled(True)
-            # Before anything else: stamp the portal-assigned ids on
-            # the pushed creates so a re-push updates instead of
-            # duplicating. Best-effort; layers without the column
-            # just log.
-            _write_back_created_ids(layer, outcome.created_ids)
-            self._summary_label.setText(summarize_plan(self._plan) if self._plan else "")
-            if (outcome.cancelled or outcome.failures) and is_clone and gpkg_path:
-                # Part of the plan landed. Move the baseline for exactly
-                # those changes so the next sync does not resend them
-                # (or try to delete what is already gone), and leave the
-                # failed ones pending.
-                self._refresh_baseline_partial(
-                    profile, layer, gpkg_path, item_id, layer_id, outcome.succeeded
-                )
-            if outcome.cancelled:
-                QMessageBox.warning(
-                    self,
-                    "Sync cancelled",
-                    f"Stopped after {outcome.attempted} of {len(ops)} operations. "
-                    f"Operations already sent are on the portal; "
-                    f"{len(outcome.failures)} of them failed.",
-                )
-                return
-            if outcome.failures:
-                details = "\n".join(
-                    f"- {f[0].kind} {f[0].portal_id or '(new)'}: {f[1]}"
-                    for f in outcome.failures
-                )
-                QMessageBox.warning(
-                    self,
-                    "Some operations failed",
-                    f"{len(outcome.failures)} of {len(ops)} operations failed.\n\n"
-                    f"Details:\n{details}",
-                )
-                return
-            if is_clone and gpkg_path:
-                # Only now is the local copy in step with the portal,
-                # so only now may the baseline move. Doing it before
-                # the send, or after a partial one, would mark unsent
-                # work as already synced and lose it silently.
-                self._refresh_baseline(profile, layer, gpkg_path, item_id, layer_id)
-            QMessageBox.information(
-                self,
-                "Synced",
-                f"{len(ops)} change(s) sent to the portal.",
+            self._finish_push(
+                outcome,
+                ops=ops,
+                ok_button=ok_button,
+                is_clone=is_clone,
+                gpkg_path=gpkg_path,
+                profile=profile,
+                layer=layer,
+                item_id=item_id,
+                layer_id=layer_id,
             )
-            self.accept()
 
         def failed(exc: BaseException) -> None:  # pragma: no cover - defensive
             self._push_task = None
@@ -664,6 +590,77 @@ class PushEditsDialog(QDialog):
             )
         except Exception:
             _log.exception("could not refresh the clone baseline")
+
+    def _finish_push(
+        self,
+        outcome: _PushOutcome,
+        *,
+        ops: list[SyncOp],
+        ok_button: Any,
+        is_clone: bool,
+        gpkg_path: str | None,
+        profile: Any,
+        layer: Any,
+        item_id: str,
+        layer_id: str,
+    ) -> None:
+        """What happens when the push task hands back its outcome.
+
+        A method rather than a closure so a test can drive it: whether a
+        partly failed sync moves the baseline for what landed is decided
+        here, and nothing else would notice if this stopped doing it.
+        """
+        self._push_task = None
+        ok_button.setEnabled(True)
+        self._layer_combo.setEnabled(True)
+        self._connection_combo.setEnabled(True)
+        # Before anything else: stamp the portal-assigned ids on
+        # the pushed creates so a re-push updates instead of
+        # duplicating. Best-effort; layers without the column
+        # just log.
+        _write_back_created_ids(layer, outcome.created_ids)
+        self._summary_label.setText(summarize_plan(self._plan) if self._plan else "")
+        if (outcome.cancelled or outcome.failures) and is_clone and gpkg_path:
+            # Part of the plan landed. Move the baseline for exactly
+            # those changes so the next sync does not resend them
+            # (or try to delete what is already gone), and leave the
+            # failed ones pending.
+            self._refresh_baseline_partial(
+                profile, layer, gpkg_path, item_id, layer_id, outcome.succeeded
+            )
+        if outcome.cancelled:
+            QMessageBox.warning(
+                self,
+                "Sync cancelled",
+                f"Stopped after {outcome.attempted} of {len(ops)} operations. "
+                f"Operations already sent are on the portal; "
+                f"{len(outcome.failures)} of them failed.",
+            )
+            return
+        if outcome.failures:
+            details = "\n".join(
+                f"- {f[0].kind} {f[0].portal_id or '(new)'}: {f[1]}"
+                for f in outcome.failures
+            )
+            QMessageBox.warning(
+                self,
+                "Some operations failed",
+                f"{len(outcome.failures)} of {len(ops)} operations failed.\n\n"
+                f"Details:\n{details}",
+            )
+            return
+        if is_clone and gpkg_path:
+            # Only now is the local copy in step with the portal,
+            # so only now may the baseline move. Doing it before
+            # the send, or after a partial one, would mark unsent
+            # work as already synced and lose it silently.
+            self._refresh_baseline(profile, layer, gpkg_path, item_id, layer_id)
+        QMessageBox.information(
+            self,
+            "Synced",
+            f"{len(ops)} change(s) sent to the portal.",
+        )
+        self.accept()
 
     def _refresh_baseline_partial(
         self, profile, layer, gpkg_path, item_id, layer_id, succeeded
@@ -1158,6 +1155,66 @@ CHANGED_WHILE_SYNCING = (
     "Changed on the portal while you were syncing, so it was not "
     "overwritten. Sync again to review it."
 )
+
+
+def push_ops(
+    client: GratisGISClient,
+    ops: list[SyncOp],
+    *,
+    item_id: str,
+    layer_id: str,
+    base_heads: dict[str, str],
+    is_canceled: Callable[[], bool],
+    set_progress: Callable[[float], None],
+) -> _PushOutcome:
+    """Send every op, one at a time, and report what landed and what did not.
+
+    Runs on the background task. A failed op never stops the rest, and
+    every op the portal accepts is recorded in ``succeeded`` so a partly
+    failed sync can move the baseline for exactly those.
+    """
+    failures: list[tuple[SyncOp, str]] = []
+    created_ids: list[tuple[int, str]] = []
+    succeeded: list[SyncOp] = []
+    attempted = 0
+    for i, op in enumerate(ops, start=1):
+        if is_canceled():
+            # Return normally so the summary can report how
+            # far the push got; ops already sent stay sent.
+            return _PushOutcome(
+                failures,
+                attempted,
+                cancelled=True,
+                created_ids=created_ids,
+                succeeded=succeeded,
+            )
+        try:
+            new_id = _apply_op(
+                client,
+                item_id=item_id,
+                layer_id=layer_id,
+                op=op,
+                base_heads=base_heads,
+            )
+        except ConflictError:
+            _log.warning("op hit a newer portal edit: %s", op)
+            failures.append((op, CHANGED_WHILE_SYNCING))
+        except Exception as e:  # pragma: no cover - defensive
+            _log.exception("op failed: %s", op)
+            failures.append((op, format_error(e)))
+        else:
+            succeeded.append(op)
+            if op.kind == "create" and new_id is not None and op.qgis_fid is not None:
+                created_ids.append((op.qgis_fid, new_id))
+        attempted = i
+        set_progress(i * 100.0 / len(ops))
+    return _PushOutcome(
+        failures,
+        attempted,
+        cancelled=False,
+        created_ids=created_ids,
+        succeeded=succeeded,
+    )
 
 
 def _apply_op(
