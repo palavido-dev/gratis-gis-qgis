@@ -36,6 +36,9 @@ for the client library; the QGIS plugin uses its own version line in
   which ones. Before, the whole list stayed pending, so the next sync
   resent updates the portal already had and tried to delete features that
   were already gone. Only the changes that failed are left to send.
+- Deleting a feature that is already gone from the portal now counts as
+  done, so a delete whose reply was lost no longer fails on every later
+  sync. A missing layer or item is still reported as a failure.
 
 ## [1.0.7] - 2026-12-22
 

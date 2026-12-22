@@ -68,7 +68,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
 
 from gratisgis_client.client import GratisGISClient
 from gratisgis_client.endpoints.features import FeatureIn
-from gratisgis_client.errors import ConflictError
+from gratisgis_client.errors import ConflictError, NotFoundError
 
 from ..browser.uris import PortalLayerRef, parse_oapif_layer_source
 from ..edit.sync import (
@@ -1144,6 +1144,14 @@ class _PushOutcome:
     baseline for exactly those and leave the rest pending."""
 
 
+def _feature_is_gone(exc: NotFoundError) -> bool:
+    """True only when the portal says the feature itself is not found."""
+    from gratisgis_client.http import extract_message
+
+    message = extract_message(getattr(exc, "body", None)) or str(exc)
+    return message.strip().rstrip(".").lower() == "feature not found"
+
+
 #: Shown when the portal refuses a write because the feature changed
 #: after it was read for the sync.
 CHANGED_WHILE_SYNCING = (
@@ -1207,12 +1215,23 @@ def _apply_op(
     if op.kind == "delete":
         if op.portal_id is None:
             raise ValueError("delete op without a portal id")
-        client.features.delete(
-            item_id=item_id,
-            layer_id=layer_id,
-            feature_id=op.portal_id,
-            base_observation_id=(base_heads or {}).get(op.portal_id),
-        )
+        try:
+            client.features.delete(
+                item_id=item_id,
+                layer_id=layer_id,
+                feature_id=op.portal_id,
+                base_observation_id=(base_heads or {}).get(op.portal_id),
+            )
+        except NotFoundError as exc:
+            # A feature that is already gone is the state a delete asks
+            # for (the reply to an earlier delete was lost, QGIS stopped
+            # after sending it, or someone else deleted it). Counting it
+            # as a failure left the id in the baseline and failed every
+            # later sync. Only the portal's "feature not found" counts: a
+            # missing layer or item, or anything else, stays a failure.
+            if not _feature_is_gone(exc):
+                raise
+            _log.info("delete of %s: already gone on the portal", op.portal_id)
         return None
     raise AssertionError(f"unknown op kind: {op.kind!r}")
 

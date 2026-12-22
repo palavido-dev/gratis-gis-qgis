@@ -667,3 +667,51 @@ class TestPartialBaseline:
 
         baseline = {"a": BaselineEntry("x", "y", "t")}
         assert dialog_mod.merge_partial_baseline(baseline, [], {}, []) == baseline
+
+
+class TestDeleteOfAFeatureAlreadyGone:
+    """A delete whose goal state is already reached is a success."""
+
+    def _client(self, message: str | None, raises: bool = True) -> Any:
+        from gratisgis_client.errors import NotFoundError
+
+        def delete(**_k: Any) -> None:
+            if raises:
+                body = {"statusCode": 404, "message": message} if message else None
+                raise NotFoundError(message or "Not found", status=404, body=body)
+
+        return SimpleNamespace(features=SimpleNamespace(delete=delete))
+
+    def _op(self) -> Any:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        return SyncOp(kind="delete", qgis_fid=None, portal_id="gone")
+
+    def test_feature_not_found_counts_as_done(self, dialog_mod: ModuleType) -> None:
+        client = self._client("Feature not found")
+        assert (
+            dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
+            is None
+        )
+
+    @pytest.mark.parametrize(
+        "message", ["Layer not found", "Item not found", "Not Found", None]
+    )
+    def test_a_missing_layer_or_item_still_fails(
+        self, dialog_mod: ModuleType, message: str | None
+    ) -> None:
+        from gratisgis_client.errors import NotFoundError
+
+        client = self._client(message)
+        with pytest.raises(NotFoundError):
+            dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
+
+    def test_other_errors_still_fail(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_client.errors import PortalError
+
+        def delete(**_k: Any) -> None:
+            raise PortalError("boom", status=500, body=None)
+
+        client = SimpleNamespace(features=SimpleNamespace(delete=delete))
+        with pytest.raises(PortalError):
+            dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
