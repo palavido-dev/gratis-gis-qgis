@@ -352,3 +352,152 @@ class TestOverwriteKeepsTheVersion:
         conflicts = [Conflict("a", 1, "update", "changed")]
         assert dlg._resolve_conflicts(ops, conflicts) == ops
         assert dlg._base_heads == {"a": "obs-a", "b": "obs-b"}
+
+
+class TestWipeGuards:
+    """Nothing that reads as "delete the whole layer" is sent unseen."""
+
+    def _ops(self, deletes: int, updates: int = 0) -> list[Any]:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        ops = [
+            SyncOp(kind="delete", qgis_fid=None, portal_id=f"d{i}")
+            for i in range(deletes)
+        ]
+        ops += [
+            SyncOp(kind="update", qgis_fid=i, portal_id=f"u{i}", properties={"k": 1})
+            for i in range(updates)
+        ]
+        return ops
+
+    @pytest.mark.parametrize(
+        ("deletes", "size", "warns"),
+        [
+            (43, 43, True),  # Shae's case: every feature
+            (30, 43, True),  # most of them
+            (3, 6, True),  # exactly half
+            (2, 2, False),  # too few to be a wipe
+            (3, 100, False),  # a normal clean-up
+            (5, 0, False),  # no baseline to compare with
+        ],
+    )
+    def test_mass_delete_warning(
+        self, dialog_mod: ModuleType, deletes: int, size: int, warns: bool
+    ) -> None:
+        text = dialog_mod.mass_delete_warning(self._ops(deletes), size)
+        assert (text is not None) is warns
+        if text:
+            assert str(deletes) in text and str(size) in text
+
+    def _dialog(
+        self,
+        dialog_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        source: str,
+        subset: str = "",
+        has_id: bool = True,
+        ops: list[Any] | None = None,
+        baseline: int = 43,
+    ) -> Any:
+        monkeypatch.setattr(
+            dialog_mod, "read_clone_source", lambda _p: SimpleNamespace()
+        )
+        monkeypatch.setattr(
+            dialog_mod, "read_baseline", lambda _p: {str(i): 1 for i in range(baseline)}
+        )
+        layer = SimpleNamespace(
+            source=lambda: source,
+            subsetString=lambda: subset,
+            fields=lambda: SimpleNamespace(indexOf=lambda _n: 0 if has_id else -1),
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._plan = SimpleNamespace(ops=ops or [])
+        return dlg, layer
+
+    def _record(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch, answer: Any = None
+    ) -> list[str]:
+        shown: list[str] = []
+
+        def note(_p: Any, title: str, *_a: Any) -> Any:
+            shown.append(title)
+            return answer
+
+        for name in ("critical", "warning", "question"):
+            monkeypatch.setattr(
+                dialog_mod.QMessageBox, name, staticmethod(note), raising=False
+            )
+        return shown
+
+    @pytest.mark.parametrize("table", ["gratisgis_baseline", "gratisgis_source"])
+    def test_internal_tables_are_refused_at_the_send(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch, table: str
+    ) -> None:
+        shown = self._record(dialog_mod, monkeypatch)
+        dlg, layer = self._dialog(
+            dialog_mod,
+            monkeypatch,
+            source=f"/tmp/t.gpkg|layername={table}",
+            ops=self._ops(43),
+        )
+        assert dlg._safe_to_send(layer) is False
+        assert shown == ["This is not the layer's data"]
+
+    def test_table_without_portal_ids_is_refused(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shown = self._record(dialog_mod, monkeypatch)
+        dlg, layer = self._dialog(
+            dialog_mod,
+            monkeypatch,
+            source="/tmp/t.gpkg|layername=renamed",
+            has_id=False,
+            ops=self._ops(43),
+        )
+        assert dlg._safe_to_send(layer) is False
+        assert shown == ["This is not the layer's data"]
+
+    def test_filtered_layer_is_refused(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shown = self._record(dialog_mod, monkeypatch)
+        dlg, layer = self._dialog(
+            dialog_mod,
+            monkeypatch,
+            source="/tmp/t.gpkg|layername=trails",
+            subset='"name" = \'x\'',
+            ops=self._ops(30),
+        )
+        assert dlg._safe_to_send(layer) is False
+        assert shown == ["The layer has a filter"]
+
+    def test_mass_delete_needs_a_yes_and_defaults_to_no(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sb = dialog_mod.QMessageBox
+        sb.StandardButton = SimpleNamespace(Yes=1, No=2)
+        shown = self._record(dialog_mod, monkeypatch, answer=sb.StandardButton.No)
+        dlg, layer = self._dialog(
+            dialog_mod,
+            monkeypatch,
+            source="/tmp/t.gpkg|layername=trails",
+            ops=self._ops(43),
+        )
+        assert dlg._safe_to_send(layer) is False
+        assert shown == ["Delete most of the layer?"]
+        self._record(dialog_mod, monkeypatch, answer=sb.StandardButton.Yes)
+        assert dlg._safe_to_send(layer) is True
+
+    def test_a_normal_plan_goes_through_silently(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shown = self._record(dialog_mod, monkeypatch)
+        dlg, layer = self._dialog(
+            dialog_mod,
+            monkeypatch,
+            source="/tmp/t.gpkg|layername=trails",
+            ops=self._ops(1, 5),
+        )
+        assert dlg._safe_to_send(layer) is True
+        assert shown == []

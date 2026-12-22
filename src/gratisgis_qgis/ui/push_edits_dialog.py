@@ -79,6 +79,7 @@ from ..edit.sync import (
 )
 from ..log import get_logger
 from ..offline.clone import (
+    CLONE_SOURCE_TABLE,
     PORTAL_ID_PROPERTY,
     has_baseline,
     read_baseline,
@@ -91,7 +92,7 @@ from ..offline.reader import (
     portal_observation_ids,
     read_local_features,
 )
-from ..offline.sync_state import Conflict, find_conflicts, plan_local_changes
+from ..offline.sync_state import BASELINE_TABLE, Conflict, find_conflicts, plan_local_changes
 from ..portal import can_edit_item, get_client
 from ..settings import ConnectionStore
 from ..tasks import TaskHandle, format_error, run_in_task
@@ -303,6 +304,12 @@ class PushEditsDialog(QDialog):
             )
             return
 
+        # Last line of defence for the clone's own tables and for a
+        # filtered layer, whichever way the dialog was reached.
+        sync_layer = self._selected_layer()
+        if sync_layer is not None and not self._safe_to_send(sync_layer):
+            return
+
         ok_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         ok_button.setEnabled(False)
         self._layer_combo.setEnabled(False)
@@ -464,6 +471,58 @@ class PushEditsDialog(QDialog):
         )
 
     # ----- Conflicts -----
+
+    def _safe_to_send(self, layer: QgsVectorLayer) -> bool:
+        """Refuse what could wipe the portal layer; confirm big deletes."""
+        source = layer.source()
+        if _is_internal_clone_table(source):
+            QMessageBox.critical(
+                self,
+                "This is not the layer's data",
+                "This table is the plugin's own bookkeeping for the clone. "
+                "Syncing it would delete the portal layer's features. "
+                "Nothing was sent. Pick the layer's data table instead.",
+            )
+            return False
+        gpkg_path = _gpkg_path_from_source(source)
+        is_clone = bool(gpkg_path) and read_clone_source(gpkg_path or "") is not None
+        if not is_clone or not gpkg_path:
+            return True
+        if not _has_portal_id_column(layer):
+            QMessageBox.critical(
+                self,
+                "This is not the layer's data",
+                "This table does not carry the portal ids, so it cannot be "
+                "synced. Nothing was sent.",
+            )
+            return False
+        try:
+            subset = layer.subsetString()
+        except Exception:
+            subset = ""
+        if subset:
+            QMessageBox.warning(
+                self,
+                "The layer has a filter",
+                "A filter hides some features, and syncing would treat the "
+                "hidden ones as deleted. Clear the layer's filter, then sync "
+                "again. Nothing was sent.",
+            )
+            return False
+        warning = mass_delete_warning(
+            self._plan.ops if self._plan else [], len(read_baseline(gpkg_path))
+        )
+        if warning is not None:
+            answer = QMessageBox.question(
+                self,
+                "Delete most of the layer?",
+                warning,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        return True
 
     def _check_conflicts(self, profile, ops, item_id, layer_id, gpkg_path):
         """Ask the portal whether anything moved under us.
@@ -648,7 +707,75 @@ def _resolve_push_target(layer: QgsVectorLayer) -> PortalLayerRef | None:
     gpkg_path = _gpkg_path_from_source(source)
     if gpkg_path is None:
         return None
-    return read_clone_source(gpkg_path)
+    if _is_internal_clone_table(source):
+        return None
+    ref = read_clone_source(gpkg_path)
+    if ref is None:
+        return None
+    # A clone's data table always carries the portal-id column. The
+    # plugin's own bookkeeping tables (and anything renamed to look
+    # like data) do not, and syncing one of them reads as "every
+    # feature was deleted".
+    if not _has_portal_id_column(layer):
+        return None
+    return ref
+
+
+def _layer_name_from_source(source: str) -> str | None:
+    """The table name in an OGR source (``path.gpkg|layername=<name>``)."""
+    for part in (source or "").split("|")[1:]:
+        key, _, value = part.partition("=")
+        if key.strip().lower() == "layername":
+            return value.strip() or None
+    return None
+
+
+def _is_internal_clone_table(source: str) -> bool:
+    """True for the tables a clone keeps for itself, never user data.
+
+    QGIS lists every table in a GeoPackage when the file is added
+    through Add Vector Layer, so the plugin's ``gratisgis_source`` and
+    ``gratisgis_baseline`` show up as layers. Syncing either one would
+    compare it with the baseline and plan to delete the whole layer.
+    """
+    name = _layer_name_from_source(source)
+    return bool(name) and name.lower() in INTERNAL_CLONE_TABLES
+
+
+def _has_portal_id_column(layer: QgsVectorLayer) -> bool:
+    try:
+        return bool(layer.fields().indexOf(PORTAL_ID_PROPERTY) >= 0)
+    except Exception:
+        return False
+
+
+#: Tables the plugin writes into a clone beside the data. Never synced.
+INTERNAL_CLONE_TABLES = frozenset({CLONE_SOURCE_TABLE, BASELINE_TABLE})
+
+#: Fewest deletes that count as "most of the layer" when they are also
+#: at least half of what the clone started with.
+MASS_DELETE_MIN = 3
+
+
+def mass_delete_warning(ops: list[SyncOp], baseline_size: int) -> str | None:
+    """Words for the confirmation shown before a plan deletes most of a layer.
+
+    A delete here is removed on the portal for everyone, so a plan that
+    removes half or more of what was cloned (an empty or filtered
+    layer, a table opened without its data, a damaged file) must be
+    seen by a person before it is sent. Returns None for a normal plan.
+    """
+    deletes = sum(1 for op in ops if op.kind == "delete")
+    if deletes < MASS_DELETE_MIN or baseline_size <= 0:
+        return None
+    if deletes * 2 < baseline_size:
+        return None
+    return (
+        f"This sync would delete {deletes} of the {baseline_size} features "
+        "this layer started with, for everyone who uses the portal layer.\n\n"
+        "That usually means the layer was opened without its data, or a "
+        "filter is hiding features. Only continue if you really removed them."
+    )
 
 
 def _gpkg_path_from_source(source: str) -> str | None:

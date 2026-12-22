@@ -151,6 +151,16 @@ class _FakeVectorLayer(_LayerBase):
         # offered at all, and a 0-op plan is a valid outcome.
         return None
 
+    #: Column names the layer pretends to have. A clone's data table
+    #: carries the portal-id column; the plugin's own tables do not.
+    field_names: tuple[str, ...] = ("_portal_id", "name")
+
+    def fields(self) -> Any:  # QGIS API name
+        names = list(self.field_names)
+        return SimpleNamespace(
+            indexOf=lambda n: names.index(n) if n in names else -1
+        )
+
 
 class _FakeVectorTileLayer(_LayerBase):
     """Stands in for QgsVectorTileLayer.
@@ -368,6 +378,38 @@ class TestPushDialogLayerList:
         layer = _FakeVectorLayer("Trails (offline)", source)
         combo = _populate(push_mod, "PushEditsDialog", monkeypatch, {"L3": layer})
         assert combo.items == [("Trails (offline)", "L3")]
+
+    @pytest.mark.parametrize("table", ["gratisgis_source", "gratisgis_baseline"])
+    def test_never_offers_the_clones_own_tables(
+        self,
+        push_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        table: str,
+    ) -> None:
+        # Added through Add Vector Layer, QGIS lists every table in the
+        # file. Syncing the bookkeeping ones plans to delete the layer.
+        source = _write_clone_gpkg(
+            tmp_path / "trails.gpkg", item_id="item-1", layer_id="trails"
+        )
+        layer = _FakeVectorLayer("trails " + table, f"{source}|layername={table}")
+        layer.field_names = ("global_id", "attr_hash")
+        combo = _populate(push_mod, "PushEditsDialog", monkeypatch, {"L3": layer})
+        assert combo.items[0][1] is None
+
+    def test_a_table_without_portal_ids_is_not_offered_even_if_renamed(
+        self,
+        push_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        source = _write_clone_gpkg(
+            tmp_path / "trails.gpkg", item_id="item-1", layer_id="trails"
+        )
+        layer = _FakeVectorLayer("odd", f"{source}|layername=renamed_baseline")
+        layer.field_names = ("global_id", "attr_hash")
+        combo = _populate(push_mod, "PushEditsDialog", monkeypatch, {"L3": layer})
+        assert combo.items[0][1] is None
 
     def test_skips_an_unrelated_geopackage(
         self,

@@ -7,6 +7,20 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [1.0.8] - 2026-12-22
+
+### Fixed
+
+- **Sync could be pointed at the clone's own tables and delete the whole
+  portal layer.** Adding a clone through Add Vector Layer also loads the
+  plugin's `gratisgis_source` and `gratisgis_baseline` tables, and Sync
+  offered them as layers. Sync now lists only the layer's data table,
+  and refuses anything else at the moment of sending.
+- Sync now asks first when a plan would delete half or more of the
+  features the clone started with, naming the count. It also refuses to
+  run on a layer with a filter on, because hidden features looked
+  deleted.
+
 ## [1.0.7] - 2026-12-22
 
 ### Fixed
