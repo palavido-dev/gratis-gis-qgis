@@ -757,7 +757,7 @@ class TestPartialSyncThenResync:
         from gratisgis_qgis.offline.sync_state import BaselineEntry, LocalFeature
 
         A, B, C, D, N = (
-            "0190a5b0-0000-7000-8000-00000000000%d" % i for i in (1, 2, 3, 4, 5)
+            f"0190a5b0-0000-7000-8000-00000000000{i}" for i in (1, 2, 3, 4, 5)
         )
 
         def entry(tag: str) -> BaselineEntry:
