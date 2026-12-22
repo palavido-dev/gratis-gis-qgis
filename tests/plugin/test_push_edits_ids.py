@@ -241,9 +241,11 @@ class TestViewOnlyUser:
         )
         monkeypatch.setattr(dialog_mod, "can_edit_item", lambda _p, _i: False)
         touched: list[str] = []
-        monkeypatch.setattr(
-            dialog_mod, "_stamp_minted_ids", lambda *_a: touched.append("stamp") or True
-        )
+        def stamp(*_a: Any) -> bool:
+            touched.append("stamp")
+            return True
+
+        monkeypatch.setattr(dialog_mod, "_stamp_minted_ids", stamp)
         dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
         dlg._plan = SimpleNamespace(ops=[object()], is_empty=False)
         dlg._connection_combo = SimpleNamespace(currentData=lambda: "demo")
