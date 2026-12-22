@@ -278,7 +278,7 @@ class TestCloneSourceTableWrite:
             assert f"field={name}:string" in holder.uri
 
         [feature] = holder.dataProvider().added
-        portal_url, item_id, layer_id, cloned_at = feature.attributes
+        portal_url, item_id, layer_id, cloned_at, data_table = feature.attributes
         assert (portal_url, item_id, layer_id) == (
             _REF.portal_url,
             _REF.item_id,
@@ -287,6 +287,9 @@ class TestCloneSourceTableWrite:
         # Values are positional, so the order must match the shared
         # field tuple or the reader maps the wrong column.
         assert datetime.fromisoformat(cloned_at).tzinfo is not None
+        # The data table's name is recorded so Sync can tell it apart
+        # from a clip or selection saved into the same file.
+        assert data_table
 
     def test_legacy_flat_enum_spelling_still_resolves(
         self, clone_mod: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

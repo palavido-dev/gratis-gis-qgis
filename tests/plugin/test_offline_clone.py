@@ -344,7 +344,9 @@ class TestValidateCloneTarget:
         assert warns[0].severity == "warning"
 
 
-def _write_source_row(path: Path, values: tuple[str, str, str, str]) -> None:
+def _write_source_row(
+    path: Path, values: tuple[str, ...], data_table: str = "trails"
+) -> None:
     """Put a clone-origin row into a GeoPackage-shaped SQLite file.
 
     A GeoPackage is a SQLite database and the origin table is a plain
@@ -358,7 +360,8 @@ def _write_source_row(path: Path, values: tuple[str, str, str, str]) -> None:
         placeholders = ", ".join("?" for _ in CLONE_SOURCE_FIELDS)
         conn.execute(f'CREATE TABLE "{CLONE_SOURCE_TABLE}" ({columns})')
         conn.execute(
-            f'INSERT INTO "{CLONE_SOURCE_TABLE}" VALUES ({placeholders})', values
+            f'INSERT INTO "{CLONE_SOURCE_TABLE}" VALUES ({placeholders})',
+            (*values, data_table),
         )
         conn.commit()
     finally:
@@ -479,3 +482,70 @@ class TestSqlLiteralsStayInSync:
         assert (
             f'SELECT {select_columns} FROM "{BASELINE_TABLE}"'
         ) == clone._SQL_READ_BASELINE
+
+
+class TestWhichTableIsTheCloneData:
+    """Only the table the clone was written into can be synced."""
+
+    def _gpkg(self, path: Path, tables: dict[str, list[str]], recorded: str | None) -> str:
+        import sqlite3
+
+        conn = sqlite3.connect(str(path))
+        try:
+            for name, cols in tables.items():
+                cols_sql = ", ".join(f'"{c}" TEXT' for c in cols)
+                conn.execute(f'CREATE TABLE "{name}" ({cols_sql})')
+            if recorded is not None:
+                conn.execute(
+                    'CREATE TABLE "gratisgis_source" ("portal_url" TEXT, '
+                    '"item_id" TEXT, "layer_id" TEXT, "cloned_at" TEXT, '
+                    '"data_table" TEXT)'
+                )
+                conn.execute(
+                    'INSERT INTO "gratisgis_source" VALUES ("u","i","l","t",?)',
+                    (recorded,),
+                )
+            else:
+                conn.execute(
+                    'CREATE TABLE "gratisgis_source" ("portal_url" TEXT, '
+                    '"item_id" TEXT, "layer_id" TEXT, "cloned_at" TEXT)'
+                )
+                conn.execute(
+                    'INSERT INTO "gratisgis_source" VALUES ("u","i","l","t")'
+                )
+            conn.execute('CREATE TABLE "gratisgis_baseline" ("global_id" TEXT)')
+            conn.commit()
+        finally:
+            conn.close()
+        return str(path)
+
+    def test_only_the_recorded_table_is_accepted(self, tmp_path: Path) -> None:
+        from gratisgis_qgis.offline.clone import is_clone_data_table
+
+        gpkg = self._gpkg(
+            tmp_path / "a.gpkg",
+            {"trails": ["_portal_id", "n"], "trails_clip": ["_portal_id", "n"]},
+            recorded="trails",
+        )
+        assert is_clone_data_table(gpkg, "trails")
+        assert is_clone_data_table(gpkg, "TRAILS")
+        assert not is_clone_data_table(gpkg, "trails_clip")
+        assert not is_clone_data_table(gpkg, "gratisgis_baseline")
+
+    def test_older_clone_with_one_candidate_is_accepted(self, tmp_path: Path) -> None:
+        from gratisgis_qgis.offline.clone import is_clone_data_table
+
+        gpkg = self._gpkg(tmp_path / "b.gpkg", {"trails": ["_portal_id"]}, recorded=None)
+        assert is_clone_data_table(gpkg, "trails")
+        assert not is_clone_data_table(gpkg, "gratisgis_source")
+
+    def test_older_clone_with_a_clip_beside_it_is_refused(self, tmp_path: Path) -> None:
+        from gratisgis_qgis.offline.clone import is_clone_data_table
+
+        gpkg = self._gpkg(
+            tmp_path / "c.gpkg",
+            {"trails": ["_portal_id"], "trails_clip": ["_portal_id"]},
+            recorded=None,
+        )
+        assert not is_clone_data_table(gpkg, "trails")
+        assert not is_clone_data_table(gpkg, "trails_clip")

@@ -16,6 +16,7 @@ geometry and report a conflict on every untouched row.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..log import get_logger
@@ -144,10 +145,45 @@ def _properties_of(feature: Any) -> dict[str, Any]:
     except Exception:
         return {}
     values = list(feature.attributes())
+    keep = _provider_field_indexes(feature)
     return {
         name: values[index] if index < len(values) else None
         for index, name in enumerate(names)
+        if keep is None or index in keep
     }
+
+
+def _provider_field_indexes(feature: Any) -> set[int] | None:
+    """Indexes of the fields stored in the file itself, or None to keep all.
+
+    Joined and virtual (expression) fields appear in ``fields()`` too.
+    Counting them as attributes turned every row into an update the
+    moment a join or virtual field was added to the layer. Where QGIS
+    cannot say (older builds, test doubles), every field is kept.
+    """
+    try:
+        fields = feature.fields()
+        origin = fields.fieldOrigin
+        provider = _provider_origin()
+        if provider is None:
+            return None
+        return {i for i in range(len(fields.names())) if origin(i) == provider}
+    except Exception:
+        return None
+
+
+def _provider_origin() -> Any:
+    try:
+        from qgis.core import Qgis, QgsFields
+
+        from ..qgis_compat import resolve_enum
+
+        return resolve_enum(
+            (getattr(Qgis, "FieldOrigin", None), "Provider"),
+            (QgsFields, "OriginProvider"),
+        )
+    except Exception:
+        return None
 
 
 def _fid_of(feature: Any) -> int | None:
@@ -188,12 +224,28 @@ def _geometry_geojson(feature: Any) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+)
+
+
+def is_portal_id(text: str) -> bool:
+    """True when ``text`` is shaped like a portal feature id (a UUID)."""
+    return bool(_UUID_RE.match(text))
+
+
 def _global_id_of(properties: dict[str, Any], portal_id_property: str) -> str | None:
-    for key in (portal_id_property, *PORTAL_ID_FALLBACKS):
-        value = properties.get(key)
-        if value is None:
-            continue
-        text = str(value).strip()
-        if text and text != "NULL":
-            return text
-    return None
+    """A clone row's portal id: its ``_portal_id``, and only if it is a UUID.
+
+    No fallbacks. A GeoPackage exposes its own row number as ``fid`` and
+    users add an ``id`` column of their own; reading either as a portal
+    id sent a new feature to the portal with the id "44", which the
+    portal rejects, and made a row whose ``_portal_id`` was blanked look
+    like a different feature. Anything that is not a UUID counts as "no
+    id yet", which the planner answers by minting one.
+    """
+    value = properties.get(portal_id_property)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text if is_portal_id(text) else None

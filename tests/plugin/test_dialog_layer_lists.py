@@ -261,7 +261,7 @@ def _write_clone_gpkg(path: Path, *, item_id: str, layer_id: str) -> str:
         conn.execute(f'CREATE TABLE "{CLONE_SOURCE_TABLE}" ({columns})')
         conn.execute(
             f'INSERT INTO "{CLONE_SOURCE_TABLE}" VALUES ({placeholders})',
-            (_PORTAL, item_id, layer_id, "2026-08-14T00:00:00+00:00"),
+            (_PORTAL, item_id, layer_id, "2026-08-14T00:00:00+00:00", "clone"),
         )
         conn.commit()
     finally:

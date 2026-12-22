@@ -375,12 +375,15 @@ class TestWipeGuards:
         [
             (43, 43, True),  # Shae's case: every feature
             (30, 43, True),  # most of them
-            (3, 6, True),  # exactly half
+            (3, 6, True),  # half of a tiny layer
             (2, 2, False),  # too few to be a wipe
             (3, 100, False),  # a normal clean-up
+            (10, 100, True),  # a tenth of the layer
+            (9, 100, False),
             (5, 0, False),  # no baseline to compare with
-            (25, 1000, True),  # a big layer still asks for a big delete
-            (24, 1000, False),
+            (25, 100000, True),  # a big layer still asks for a big delete
+            (24, 100000, False),
+            (2000, 20000, True),  # 10 percent of a large layer
         ],
     )
     def test_mass_delete_warning(
@@ -401,9 +404,13 @@ class TestWipeGuards:
         has_id: bool = True,
         ops: list[Any] | None = None,
         baseline: int = 43,
+        is_data_table: bool = True,
     ) -> Any:
         monkeypatch.setattr(
             dialog_mod, "read_clone_source", lambda _p: SimpleNamespace()
+        )
+        monkeypatch.setattr(
+            dialog_mod, "is_clone_data_table", lambda _p, _t: is_data_table
         )
         monkeypatch.setattr(
             dialog_mod, "read_baseline", lambda _p: {str(i): 1 for i in range(baseline)}
@@ -503,3 +510,114 @@ class TestWipeGuards:
         )
         assert dlg._safe_to_send(layer) is True
         assert shown == []
+
+
+    def test_replacing_rows_asks_even_when_each_count_is_small(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+
+        creates = [
+            SyncOp(kind="create", qgis_fid=-i, portal_id=f"n{i}", properties={})
+            for i in range(1, 5)
+        ]
+        text = dialog_mod.mass_delete_warning(self._ops(4) + creates, 10000)
+        assert text is not None
+        assert "replaces them" in text
+        # Many creates and one delete is not a replace.
+        assert dialog_mod.mass_delete_warning(self._ops(1) + creates, 10000) is None
+
+    def test_a_subset_table_of_the_clone_is_refused(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shown = self._record(dialog_mod, monkeypatch)
+        dlg, layer = self._dialog(
+            dialog_mod,
+            monkeypatch,
+            source="/tmp/t.gpkg|layername=trails_clip",
+            ops=self._ops(30),
+            is_data_table=False,
+        )
+        assert dlg._safe_to_send(layer) is False
+        assert shown == ["This is not the layer's data"]
+
+
+class TestReaderIdsAndFields:
+    """The reader, not only the planner: what a real GeoPackage row gives."""
+
+    def _feature(self, fields: dict[str, Any], origins: dict[str, str] | None = None) -> Any:
+        names = list(fields)
+        origin_of = origins or {}
+
+        class _Fields:
+            def names(self) -> list[str]:
+                return names
+
+            def fieldOrigin(self, i: int) -> str:  # QGIS API name
+                return origin_of.get(names[i], "provider")
+
+            def __iter__(self) -> Any:
+                return iter(
+                    SimpleNamespace(name=(lambda n=n: n)) for n in names
+                )
+
+        return SimpleNamespace(
+            fields=lambda: _Fields(),
+            attributes=lambda: list(fields.values()),
+        )
+
+    def test_row_number_is_never_a_portal_id(self) -> None:
+        from gratisgis_qgis.offline.reader import _global_id_of
+
+        props = {"fid": 44, "id": 7, "_global_id": "x", "_portal_id": None}
+        assert _global_id_of(props, "_portal_id") is None
+
+    @pytest.mark.parametrize("bad", ["44", "", "NULL", "not-a-uuid", "  "])
+    def test_only_a_uuid_in_portal_id_counts(self, bad: str) -> None:
+        from gratisgis_qgis.offline.reader import _global_id_of
+
+        assert _global_id_of({"_portal_id": bad, "fid": 3}, "_portal_id") is None
+
+    def test_a_uuid_in_portal_id_is_kept(self) -> None:
+        from gratisgis_qgis.offline.reader import _global_id_of
+
+        gid = "0190a5b0-0000-7000-8000-000000000001"
+        assert _global_id_of({"_portal_id": f" {gid} "}, "_portal_id") == gid
+
+    def test_new_row_with_a_row_number_becomes_a_create_with_a_uuid(self) -> None:
+        from gratisgis_qgis.offline.reader import _global_id_of
+        from gratisgis_qgis.offline.sync_state import LocalFeature, plan_local_changes
+
+        gid = _global_id_of({"fid": 44, "_portal_id": None, "label": "D"}, "_portal_id")
+        live = [
+            LocalFeature(
+                qgis_fid=44,
+                global_id=gid,
+                attr_hash="a",
+                geom_hash="g",
+                geometry=None,
+                properties={"label": "D", "_observation_id": None},
+            )
+        ]
+        [change] = plan_local_changes(live, {})
+        assert change.kind == "create"
+        import uuid
+
+        assert str(uuid.UUID(change.portal_id)) == change.portal_id
+        assert "_observation_id" not in (change.properties or {})
+
+    def test_joined_and_virtual_fields_are_not_attributes(self) -> None:
+        from gratisgis_qgis.offline import reader
+
+        feature = self._feature(
+            {"name": "a", "joined_x": 1, "virt": 2},
+            {"joined_x": "join", "virt": "expression"},
+        )
+        import pytest as _pt
+
+        mp = _pt.MonkeyPatch()
+        try:
+            mp.setattr(reader, "_provider_origin", lambda: "provider")
+            assert reader._properties_of(feature) == {"name": "a"}
+        finally:
+            mp.undo()

@@ -337,7 +337,13 @@ CLONE_SOURCE_TABLE = "gratisgis_source"
 
 # Column order is the writer's field order too; both sides read this
 # tuple so they cannot drift apart.
-CLONE_SOURCE_FIELDS = ("portal_url", "item_id", "layer_id", "cloned_at")
+CLONE_SOURCE_FIELDS = (
+    "portal_url",
+    "item_id",
+    "layer_id",
+    "cloned_at",
+    "data_table",
+)
 
 # The SQL below is written out as plain literals rather than built
 # from the tuples above. Every identifier is a module constant (no
@@ -351,6 +357,16 @@ CLONE_SOURCE_FIELDS = ("portal_url", "item_id", "layer_id", "cloned_at")
 _SQL_READ_CLONE_SOURCE = (
     'SELECT "portal_url", "item_id", "layer_id" '
     'FROM "gratisgis_source" LIMIT 1'
+)
+# Unquoted on purpose: SQLite reads a double-quoted name that is not a
+# column as a string literal, so a clone made before this column existed
+# would answer "data_table" instead of failing.
+_SQL_READ_DATA_TABLE = "SELECT data_table FROM gratisgis_source LIMIT 1"
+_SQL_LIST_TABLES = (
+    "SELECT name FROM sqlite_master WHERE type = 'table' "
+    "AND name NOT LIKE 'gpkg\\_%' ESCAPE '\\' "
+    "AND name NOT LIKE 'rtree\\_%' ESCAPE '\\' "
+    "AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
 )
 _SQL_DROP_BASELINE = 'DROP TABLE IF EXISTS "gratisgis_baseline"'
 _SQL_CREATE_BASELINE = (
@@ -408,6 +424,77 @@ def read_clone_source(gpkg_path: str) -> PortalLayerRef | None:
     if not portal_url or not item_id or not layer_id:
         return None
     return PortalLayerRef(portal_url=portal_url, item_id=item_id, layer_id=layer_id)
+
+
+def _open_readonly(gpkg_path: str) -> sqlite3.Connection:
+    uri = f"file:{pathname2url(os.path.abspath(gpkg_path))}?mode=ro"
+    return sqlite3.connect(uri, uri=True)
+
+
+def read_clone_data_table(gpkg_path: str) -> str | None:
+    """The name of the table that holds the clone's features.
+
+    Recorded at clone time. None for a clone made before it was
+    recorded (or any read failure), which the caller treats as "work it
+    out from the file". Never raises.
+    """
+    if not gpkg_path or not os.path.isfile(gpkg_path):
+        return None
+    try:
+        conn = _open_readonly(gpkg_path)
+        try:
+            row = conn.execute(_SQL_READ_DATA_TABLE).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    name = str(row[0] or "").strip() if row else ""
+    return name or None
+
+
+def portal_id_tables(gpkg_path: str) -> list[str]:
+    """Tables in the file, other than the plugin's own, with a ``_portal_id`` column.
+
+    Used only for clones that did not record their data table. Saving a
+    clip or a selection into the same file copies that column, so a
+    second entry here means the data table cannot be told apart.
+    """
+    found: list[str] = []
+    try:
+        conn = _open_readonly(gpkg_path)
+        try:
+            names = [r[0] for r in conn.execute(_SQL_LIST_TABLES).fetchall()]
+            for name in names:
+                if name in (CLONE_SOURCE_TABLE, BASELINE_TABLE):
+                    continue
+                cols = conn.execute(
+                    "SELECT name FROM pragma_table_info(?)", (name,)
+                ).fetchall()
+                if any(c[0] == PORTAL_ID_PROPERTY for c in cols):
+                    found.append(str(name))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    return found
+
+
+def is_clone_data_table(gpkg_path: str, table: str | None) -> bool:
+    """Is ``table`` the one table of this clone that Sync may send?
+
+    Only the table recorded at clone time. For an older clone, only the
+    single non-internal table that carries ``_portal_id``; if there are
+    several (a clip or selection saved into the same file) none is
+    accepted, because any of them could be a subset whose "missing"
+    features would be sent as deletes.
+    """
+    recorded = read_clone_data_table(gpkg_path)
+    if recorded:
+        return bool(table) and table.lower() == recorded.lower()  # type: ignore[union-attr]
+    candidates = portal_id_tables(gpkg_path)
+    if len(candidates) != 1:
+        return False
+    return table is None or table.lower() == candidates[0].lower()
 
 
 # -----------------------------------------------------------

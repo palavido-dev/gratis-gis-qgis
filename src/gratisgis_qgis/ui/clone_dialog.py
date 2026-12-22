@@ -617,7 +617,9 @@ def _write_geojson_to_geopackage(
                 # would throw away a download that may have taken
                 # minutes.
                 try:
-                    _write_clone_source_table(tmp_gpkg, source, ctx=ctx)
+                    _write_clone_source_table(
+                        tmp_gpkg, source, ctx=ctx, data_table=layer_stem
+                    )
                 except Exception:
                     _log.exception("clone-source table could not be written")
     finally:
@@ -662,7 +664,7 @@ def _write_baseline_table(
 
 
 def _write_clone_source_table(
-    gpkg_path: str, source: PortalLayerRef, *, ctx
+    gpkg_path: str, source: PortalLayerRef, *, ctx, data_table: str = ""
 ) -> None:
     """Add the clone-origin table to an already-written GeoPackage.
 
@@ -689,6 +691,10 @@ def _write_clone_source_table(
         "item_id": source.item_id,
         "layer_id": source.layer_id,
         "cloned_at": clone_timestamp(),
+        # Which table holds the features. Sync sends only this one, so a
+        # clip or selection saved into the same file is never mistaken
+        # for the layer.
+        "data_table": data_table,
     }
     feature = QgsFeature(holder.fields())
     feature.setAttributes([values[name] for name in CLONE_SOURCE_FIELDS])

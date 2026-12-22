@@ -82,6 +82,7 @@ from ..offline.clone import (
     CLONE_SOURCE_TABLE,
     PORTAL_ID_PROPERTY,
     has_baseline,
+    is_clone_data_table,
     read_baseline,
     read_clone_source,
     write_baseline,
@@ -488,12 +489,16 @@ class PushEditsDialog(QDialog):
         is_clone = bool(gpkg_path) and read_clone_source(gpkg_path or "") is not None
         if not is_clone or not gpkg_path:
             return True
-        if not _has_portal_id_column(layer):
+        if not _has_portal_id_column(layer) or not is_clone_data_table(
+            gpkg_path, _layer_name_from_source(source)
+        ):
             QMessageBox.critical(
                 self,
                 "This is not the layer's data",
-                "This table does not carry the portal ids, so it cannot be "
-                "synced. Nothing was sent.",
+                "Only the table the layer was cloned into can be synced. "
+                "This one could be a subset or a copy, and syncing it would "
+                "delete everything it leaves out. Nothing was sent. If this "
+                "is an older clone, clone the layer again to sync it.",
             )
             return False
         try:
@@ -718,6 +723,8 @@ def _resolve_push_target(layer: QgsVectorLayer) -> PortalLayerRef | None:
     # feature was deleted".
     if not _has_portal_id_column(layer):
         return None
+    if not is_clone_data_table(gpkg_path, _layer_name_from_source(source)):
+        return None
     return ref
 
 
@@ -756,31 +763,49 @@ INTERNAL_CLONE_TABLES = frozenset({CLONE_SOURCE_TABLE, BASELINE_TABLE})
 #: at least half of what the clone started with.
 MASS_DELETE_MIN = 3
 
-#: A plan this large asks first however big the layer is, so a big
-#: layer cannot lose 49 percent with no prompt.
+#: A plan this large asks first however big the layer is.
 MASS_DELETE_ALWAYS_ASK = 25
+
+#: Share of the layer (as 1 in N) that asks once there are at least
+#: MASS_DELETE_MIN deletes: 1 in 10, so a big layer cannot lose a tenth
+#: with no prompt.
+MASS_DELETE_SHARE_DIVISOR = 10
 
 
 def mass_delete_warning(ops: list[SyncOp], baseline_size: int) -> str | None:
-    """Words for the confirmation shown before a plan deletes most of a layer.
+    """Words for the confirmation shown before a sync deletes a lot.
 
-    A delete here is removed on the portal for everyone, so a plan that
-    removes half or more of what was cloned (an empty or filtered
-    layer, a table opened without its data, a damaged file) must be
-    seen by a person before it is sent. Returns None for a normal plan.
+    A delete here is removed on the portal for everyone, so it asks when
+    a plan removes 3 or more features and that is a tenth of the layer
+    or more (or 25 or more whatever the size), and when it deletes and
+    creates a similar number of features, which is a replace that loses
+    ids, photos and related records. Returns None for a normal plan.
     """
     deletes = sum(1 for op in ops if op.kind == "delete")
-    big = deletes >= MASS_DELETE_ALWAYS_ASK
-    most = deletes >= MASS_DELETE_MIN and baseline_size > 0 and deletes * 2 >= baseline_size
-    if not (big or most):
+    creates = sum(1 for op in ops if op.kind == "create")
+    share = (
+        baseline_size > 0 and deletes * MASS_DELETE_SHARE_DIVISOR >= baseline_size
+    )
+    bulk = deletes >= MASS_DELETE_MIN and (share or deletes >= MASS_DELETE_ALWAYS_ASK)
+    replace = (
+        deletes >= MASS_DELETE_MIN
+        and creates >= MASS_DELETE_MIN
+        and min(deletes, creates) * 2 >= max(deletes, creates)
+    )
+    if not (bulk or replace):
         return None
     of = f" of the {baseline_size} features this layer started with" if baseline_size > 0 else ""
+    extra = (
+        f" and add {creates} new ones, which replaces them (their ids, photos "
+        "and related records are lost)"
+        if replace
+        else ""
+    )
     return (
-        f"This sync would delete {deletes}{of}, "
+        f"This sync would delete {deletes}{of}{extra}, "
         "for everyone who uses the portal layer.\n\n"
-        "If you did not remove that many, the layer may have been opened "
-        "without its data, or a filter is hiding features. Only continue "
-        "if you really removed them."
+        "If you did not do that, the layer may have been opened without its "
+        "data, or a filter is hiding features. Only continue if you meant it."
     )
 
 
