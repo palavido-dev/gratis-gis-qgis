@@ -82,6 +82,28 @@ def baseline_from_features(
     return out
 
 
+def portal_observation_ids(feature_collection: Any) -> dict[str, str]:
+    """Each portal feature's current ``_observation_id``, keyed by id.
+
+    Sent back as the base of an update or delete so the portal refuses
+    to overwrite an edit that landed after this read. Features without
+    one are left out, which sends no base (the old behaviour).
+    """
+    out: dict[str, str] = {}
+    if not isinstance(feature_collection, dict):
+        return out
+    for raw in feature_collection.get("features") or []:
+        if not isinstance(raw, dict):
+            continue
+        properties = raw.get("properties")
+        properties = properties if isinstance(properties, dict) else {}
+        global_id = raw.get("id") or properties.get("_global_id")
+        head = properties.get("_observation_id")
+        if global_id and isinstance(head, str) and head:
+            out[str(global_id)] = head
+    return out
+
+
 def portal_edited_stamps(feature_collection: Any) -> dict[str, str | None]:
     """Pull each portal feature's id and last-edited stamp.
 

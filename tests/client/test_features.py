@@ -6,6 +6,8 @@ can't silently break the QGIS edit-push flow.
 """
 from __future__ import annotations
 
+import pytest
+
 from gratisgis_client.config import PortalConfig
 from gratisgis_client.endpoints.features import FeatureIn, FeaturesEndpoint
 from gratisgis_client.http import PortalHttp
@@ -175,6 +177,35 @@ class TestUpdate:
             "properties": {"k": "v"},
         }
 
+    def test_update_sends_base_observation_id(self) -> None:
+        transport = FakeTransport().add(json_response({"id": "f"}))
+        _endpoint(transport).update(
+            item_id="i",
+            layer_id="l",
+            feature_id="f",
+            properties={"k": "v"},
+            base_observation_id="obs-1",
+        )
+        assert body_json(transport.requests[0]) == {
+            "properties": {"k": "v"},
+            "baseObservationId": "obs-1",
+        }
+
+    def test_update_409_is_a_conflict(self) -> None:
+        from gratisgis_client import ConflictError
+
+        transport = FakeTransport().add(
+            json_response({"message": "changed"}, status=409)
+        )
+        with pytest.raises(ConflictError):
+            _endpoint(transport).update(
+                item_id="i",
+                layer_id="l",
+                feature_id="f",
+                properties={"k": "v"},
+                base_observation_id="obs-1",
+            )
+
 
 class TestDelete:
     def test_delete_returns_none_on_204(self) -> None:
@@ -188,3 +219,19 @@ class TestDelete:
         sent = transport.requests[0]
         assert sent.method == "DELETE"
         assert path_of(sent) == "/api/items/i/layers/l/features/f"
+
+    def test_delete_sends_base_observation_id(self) -> None:
+        from gratisgis_client.transport import TransportResponse
+
+        transport = FakeTransport().add(TransportResponse(status=204))
+        _endpoint(transport).delete(
+            item_id="i", layer_id="l", feature_id="f", base_observation_id="obs-2"
+        )
+        assert body_json(transport.requests[0]) == {"baseObservationId": "obs-2"}
+
+    def test_delete_without_base_sends_no_body(self) -> None:
+        from gratisgis_client.transport import TransportResponse
+
+        transport = FakeTransport().add(TransportResponse(status=204))
+        _endpoint(transport).delete(item_id="i", layer_id="l", feature_id="f")
+        assert transport.requests[0].body in (None, b"")

@@ -67,6 +67,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
 
 from gratisgis_client.client import GratisGISClient
 from gratisgis_client.endpoints.features import FeatureIn
+from gratisgis_client.errors import ConflictError
 
 from ..browser.uris import PortalLayerRef, parse_oapif_layer_source
 from ..edit.sync import (
@@ -87,6 +88,7 @@ from ..offline.clone import (
 from ..offline.reader import (
     baseline_from_features,
     portal_edited_stamps,
+    portal_observation_ids,
     read_local_features,
 )
 from ..offline.sync_state import Conflict, find_conflicts, plan_local_changes
@@ -132,6 +134,8 @@ class PushEditsDialog(QDialog):
         self._target_layer_id: str | None = None
         self._target_profile_name: str | None = None
         self._push_task = None
+        #: feature id -> head _observation_id read just before sending.
+        self._base_heads: dict[str, str] = {}
 
         self._layer_combo = QComboBox()
         self._populate_layer_combo()
@@ -336,6 +340,7 @@ class PushEditsDialog(QDialog):
                 self._connection_combo.setEnabled(True)
                 return
 
+            self._base_heads = {}
             conflicts = self._check_conflicts(profile, ops, item_id, layer_id, gpkg_path)
             if conflicts is None:
                 ok_button.setEnabled(True)
@@ -361,6 +366,8 @@ class PushEditsDialog(QDialog):
                     self._connection_combo.setEnabled(True)
                     return
 
+        heads = dict(self._base_heads)
+
         def push_all(handle: TaskHandle) -> _PushOutcome:
             client = get_client(profile)
             failures: list[tuple[SyncOp, str]] = []
@@ -372,7 +379,16 @@ class PushEditsDialog(QDialog):
                     # far the push got; ops already sent stay sent.
                     return _PushOutcome(failures, attempted, cancelled=True, created_ids=created_ids)
                 try:
-                    new_id = _apply_op(client, item_id=item_id, layer_id=layer_id, op=op)
+                    new_id = _apply_op(
+                        client,
+                        item_id=item_id,
+                        layer_id=layer_id,
+                        op=op,
+                        base_heads=heads,
+                    )
+                except ConflictError:
+                    _log.warning("op hit a newer portal edit: %s", op)
+                    failures.append((op, CHANGED_WHILE_SYNCING))
                 except Exception as e:  # pragma: no cover - defensive
                     _log.exception("op failed: %s", op)
                     failures.append((op, format_error(e)))
@@ -465,6 +481,7 @@ class PushEditsDialog(QDialog):
                 item_id=item_id, layer_id=layer_id
             )
             stamps = portal_edited_stamps(body)
+            self._base_heads = portal_observation_ids(body)
         except Exception as e:
             _log.exception("conflict check failed")
             answer = QMessageBox.question(
@@ -493,11 +510,12 @@ class PushEditsDialog(QDialog):
 
         Returns the ops to send, or None to abandon the sync.
 
-        Two choices only, and no merge. The portal accepts no version
-        token on a write, so there is no way to write "only if it is
-        still what I read"; a merge UI would imply a safety the server
-        cannot provide. Naming the rows and letting the user pick a
-        side is the honest limit of what can be offered here.
+        Two choices only, and no merge. Naming the rows and letting the
+        user pick a side keeps the dialog honest; a field-by-field
+        merge is not offered. Rows the user does not overwrite are
+        still protected: every write carries the version read just
+        before sending, so a change that lands in between is refused
+        by the portal instead of replaced.
         """
         detail = conflict_summary(conflicts)
 
@@ -519,6 +537,11 @@ class PushEditsDialog(QDialog):
 
         clicked = box.clickedButton()
         if clicked is keep_mine:
+            # The user chose to overwrite, so these rows must not carry
+            # a base: the portal would answer 409 for the very change
+            # they were just told about and agreed to replace.
+            for c in conflicts:
+                self._base_heads.pop(c.global_id, None)
             return ops
         if clicked is keep_theirs:
             return ops_without_conflicts(ops, conflicts)
@@ -876,8 +899,21 @@ class _PushOutcome:
     layer's portal-id column."""
 
 
+#: Shown when the portal refuses a write because the feature changed
+#: after it was read for the sync.
+CHANGED_WHILE_SYNCING = (
+    "Changed on the portal while you were syncing, so it was not "
+    "overwritten. Sync again to review it."
+)
+
+
 def _apply_op(
-    client: GratisGISClient, *, item_id: str, layer_id: str, op: SyncOp
+    client: GratisGISClient,
+    *,
+    item_id: str,
+    layer_id: str,
+    op: SyncOp,
+    base_heads: dict[str, str] | None = None,
 ) -> str | None:
     """Execute one op against the portal.
 
@@ -920,6 +956,7 @@ def _apply_op(
             feature_id=op.portal_id,
             geometry=op.geometry,
             properties=op.properties,
+            base_observation_id=(base_heads or {}).get(op.portal_id),
         )
         return None
     if op.kind == "delete":
@@ -929,6 +966,7 @@ def _apply_op(
             item_id=item_id,
             layer_id=layer_id,
             feature_id=op.portal_id,
+            base_observation_id=(base_heads or {}).get(op.portal_id),
         )
         return None
     raise AssertionError(f"unknown op kind: {op.kind!r}")
