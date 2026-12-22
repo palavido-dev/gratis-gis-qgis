@@ -134,7 +134,7 @@ class PushEditsDialog(QDialog):
         self._target_layer_id: str | None = None
         self._target_profile_name: str | None = None
         self._push_task = None
-        #: feature id -> head _observation_id read just before sending.
+        #: feature id -> head _observation_id from the conflict check's download.
         self._base_heads: dict[str, str] = {}
 
         self._layer_combo = QComboBox()
@@ -513,9 +513,10 @@ class PushEditsDialog(QDialog):
         Two choices only, and no merge. Naming the rows and letting the
         user pick a side keeps the dialog honest; a field-by-field
         merge is not offered. Rows the user does not overwrite are
-        still protected: every write carries the version read just
-        before sending, so a change that lands in between is refused
-        by the portal instead of replaced.
+        still protected: every write carries the version the conflict
+        check read, so a change that lands after it is refused by the
+        portal instead of replaced. That includes rows the user chose
+        to overwrite, which only replace the change they were shown.
         """
         detail = conflict_summary(conflicts)
 
@@ -537,11 +538,10 @@ class PushEditsDialog(QDialog):
 
         clicked = box.clickedButton()
         if clicked is keep_mine:
-            # The user chose to overwrite, so these rows must not carry
-            # a base: the portal would answer 409 for the very change
-            # they were just told about and agreed to replace.
-            for c in conflicts:
-                self._base_heads.pop(c.global_id, None)
+            # The versions come from the same download that showed the
+            # conflict, so they already include the change the user just
+            # agreed to replace. Keep them: anything newer than that
+            # still gets refused instead of silently overwritten.
             return ops
         if clicked is keep_theirs:
             return ops_without_conflicts(ops, conflicts)

@@ -24,9 +24,10 @@ for the client library; the QGIS plugin uses its own version line in
   see a layer ("My organization", "Everyone", "Only me").
 - Sync no longer overwrites a change someone else made between the
   conflict check and the send. Each update and delete carries the version
-  just read, and the portal refuses the write if it has moved on. That
-  feature is reported as "Changed on the portal while you were syncing"
-  and the rest still go. Rows you chose to overwrite are still overwritten.
+  the check read, and the portal refuses the write if it has moved on.
+  That feature is reported as "Changed on the portal while you were
+  syncing" and the rest still go. This includes rows you chose to
+  overwrite: they replace the change you were shown, not a newer one.
 
 ## [1.0.6] - 2026-12-21
 

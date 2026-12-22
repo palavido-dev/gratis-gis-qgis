@@ -306,3 +306,49 @@ class TestViewOnlyUser:
         dlg._on_push()
         assert shown == ["You cannot edit this layer"]
         assert touched == []
+
+
+class TestOverwriteKeepsTheVersion:
+    """Choosing "Overwrite with mine" still guards against newer edits."""
+
+    def _fake_box(self, choose: str) -> type:
+        class _Box:
+            Icon = SimpleNamespace(Warning=0)
+            ButtonRole = SimpleNamespace(DestructiveRole=0, AcceptRole=1)
+            StandardButton = SimpleNamespace(Cancel=2)
+
+            def __init__(self, *_a: Any) -> None:
+                self._buttons: dict[str, object] = {}
+                self._n = 0
+
+            def setIcon(self, *_a: Any) -> None: ...
+            def setWindowTitle(self, *_a: Any) -> None: ...
+            def setText(self, *_a: Any) -> None: ...
+            def setInformativeText(self, *_a: Any) -> None: ...
+            def exec(self) -> None: ...
+
+            def addButton(self, label: Any, *_r: Any) -> object:
+                btn = object()
+                self._buttons[str(label)] = btn
+                return btn
+
+            def clickedButton(self) -> object:
+                return self._buttons[choose]
+
+        return _Box
+
+    def test_overwrite_rows_keep_their_base(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import Conflict
+
+        monkeypatch.setattr(
+            dialog_mod, "QMessageBox", self._fake_box("Overwrite with mine")
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._base_heads = {"a": "obs-a", "b": "obs-b"}
+        ops = [SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={"k": 1})]
+        conflicts = [Conflict("a", 1, "update", "changed")]
+        assert dlg._resolve_conflicts(ops, conflicts) == ops
+        assert dlg._base_heads == {"a": "obs-a", "b": "obs-b"}
