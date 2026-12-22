@@ -32,6 +32,10 @@ for the client library; the QGIS plugin uses its own version line in
   a server error. New rows now get a proper id, and the read-only
   `_observation_id` column is no longer sent.
 - Joined and virtual fields are no longer counted as edited attributes.
+- After a sync where only some changes landed, the plugin now remembers
+  which ones. Before, the whole list stayed pending, so the next sync
+  resent updates the portal already had and tried to delete features that
+  were already gone. Only the changes that failed are left to send.
 
 ## [1.0.7] - 2026-12-22
 

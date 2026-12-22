@@ -621,3 +621,49 @@ class TestReaderIdsAndFields:
             assert reader._properties_of(feature) == {"name": "a"}
         finally:
             mp.undo()
+
+
+class TestPartialBaseline:
+    """After a sync where only some changes landed, only those move."""
+
+    def test_only_what_succeeded_moves_the_baseline(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import BaselineEntry, LocalFeature
+
+        def entry(tag: str, stamp: str | None = "t0") -> BaselineEntry:
+            return BaselineEntry(attr_hash=tag, geom_hash=tag, portal_edited_at=stamp)
+
+        def local(gid: str, tag: str) -> LocalFeature:
+            return LocalFeature(
+                qgis_fid=1,
+                global_id=gid,
+                attr_hash=tag,
+                geom_hash=tag,
+                geometry=None,
+                properties={},
+            )
+
+        baseline = {"a": entry("a0"), "b": entry("b0"), "c": entry("c0")}
+        live = [local("a", "a1"), local("b", "b1"), local("d", "d1")]
+        succeeded = [
+            SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={"k": 1}),
+            SyncOp(kind="delete", qgis_fid=None, portal_id="c"),
+            SyncOp(kind="create", qgis_fid=-1, portal_id="d", properties={}),
+        ]
+        # The portal's fresh stamps for what it now holds.
+        stamps = {"a": "t1", "b": "t0", "d": "t2"}
+        out = dialog_mod.merge_partial_baseline(baseline, live, stamps, succeeded)
+
+        assert set(out) == {"a", "b", "d"}  # c deleted, d added
+        assert out["a"].attr_hash == "a1" and out["a"].portal_edited_at == "t1"
+        assert out["d"].attr_hash == "d1" and out["d"].portal_edited_at == "t2"
+        # b's update failed: still the old entry, so it stays pending.
+        assert out["b"] == baseline["b"]
+
+    def test_nothing_succeeded_changes_nothing(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_qgis.offline.sync_state import BaselineEntry
+
+        baseline = {"a": BaselineEntry("x", "y", "t")}
+        assert dialog_mod.merge_partial_baseline(baseline, [], {}, []) == baseline

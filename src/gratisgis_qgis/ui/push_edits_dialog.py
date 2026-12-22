@@ -43,6 +43,7 @@ than a one-way push.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -93,7 +94,14 @@ from ..offline.reader import (
     portal_observation_ids,
     read_local_features,
 )
-from ..offline.sync_state import BASELINE_TABLE, Conflict, find_conflicts, plan_local_changes
+from ..offline.sync_state import (
+    BASELINE_TABLE,
+    BaselineEntry,
+    Conflict,
+    LocalFeature,
+    find_conflicts,
+    plan_local_changes,
+)
 from ..portal import can_edit_item, get_client
 from ..settings import ConnectionStore
 from ..tasks import TaskHandle, format_error, run_in_task
@@ -380,12 +388,19 @@ class PushEditsDialog(QDialog):
             client = get_client(profile)
             failures: list[tuple[SyncOp, str]] = []
             created_ids: list[tuple[int, str]] = []
+            succeeded: list[SyncOp] = []
             attempted = 0
             for i, op in enumerate(ops, start=1):
                 if handle.is_canceled():
                     # Return normally so the summary can report how
                     # far the push got; ops already sent stay sent.
-                    return _PushOutcome(failures, attempted, cancelled=True, created_ids=created_ids)
+                    return _PushOutcome(
+                        failures,
+                        attempted,
+                        cancelled=True,
+                        created_ids=created_ids,
+                        succeeded=succeeded,
+                    )
                 try:
                     new_id = _apply_op(
                         client,
@@ -401,11 +416,18 @@ class PushEditsDialog(QDialog):
                     _log.exception("op failed: %s", op)
                     failures.append((op, format_error(e)))
                 else:
+                    succeeded.append(op)
                     if op.kind == "create" and new_id is not None and op.qgis_fid is not None:
                         created_ids.append((op.qgis_fid, new_id))
                 attempted = i
                 handle.set_progress(i * 100.0 / len(ops))
-            return _PushOutcome(failures, attempted, cancelled=False, created_ids=created_ids)
+            return _PushOutcome(
+                failures,
+                attempted,
+                cancelled=False,
+                created_ids=created_ids,
+                succeeded=succeeded,
+            )
 
         def done(outcome: _PushOutcome) -> None:
             self._push_task = None
@@ -418,6 +440,14 @@ class PushEditsDialog(QDialog):
             # just log.
             _write_back_created_ids(layer, outcome.created_ids)
             self._summary_label.setText(summarize_plan(self._plan) if self._plan else "")
+            if (outcome.cancelled or outcome.failures) and is_clone and gpkg_path:
+                # Part of the plan landed. Move the baseline for exactly
+                # those changes so the next sync does not resend them
+                # (or try to delete what is already gone), and leave the
+                # failed ones pending.
+                self._refresh_baseline_partial(
+                    profile, layer, gpkg_path, item_id, layer_id, outcome.succeeded
+                )
             if outcome.cancelled:
                 QMessageBox.warning(
                     self,
@@ -635,6 +665,35 @@ class PushEditsDialog(QDialog):
         except Exception:
             _log.exception("could not refresh the clone baseline")
 
+    def _refresh_baseline_partial(
+        self, profile, layer, gpkg_path, item_id, layer_id, succeeded
+    ):
+        """Record only the changes the portal accepted.
+
+        Starts from the stored baseline, drops deleted features, and
+        takes the current local state for created and updated ones.
+        Anything that failed keeps its old entry (or none), so it still
+        reads as a change next time. Best-effort and logged, like the
+        full refresh.
+        """
+        if not succeeded:
+            return
+        try:
+            layer.reload()
+            body = get_client(profile).features.download_geojson(
+                item_id=item_id, layer_id=layer_id
+            )
+            stamps = portal_edited_stamps(body)
+            local = read_local_features(layer)
+            write_baseline(
+                gpkg_path,
+                merge_partial_baseline(
+                    read_baseline(gpkg_path), local, stamps, succeeded
+                ),
+            )
+        except Exception:
+            _log.exception("could not refresh the clone baseline after a partial sync")
+
     def reject(self) -> None:  # Qt override
         # Cancel button / Esc / window close during a push: stop the
         # op loop at the next boundary rather than letting it finish
@@ -770,6 +829,31 @@ MASS_DELETE_ALWAYS_ASK = 25
 #: MASS_DELETE_MIN deletes: 1 in 10, so a big layer cannot lose a tenth
 #: with no prompt.
 MASS_DELETE_SHARE_DIVISOR = 10
+
+
+def merge_partial_baseline(
+    baseline: Mapping[str, BaselineEntry],
+    local: list[LocalFeature],
+    stamps: Mapping[str, str | None],
+    succeeded: list[SyncOp],
+) -> dict[str, BaselineEntry]:
+    """The baseline after only some ops landed.
+
+    Succeeded deletes leave the baseline; succeeded creates and updates
+    take their current local hashes and the portal's fresh stamp.
+    Everything else is carried over untouched.
+    """
+    out = dict(baseline)
+    wanted = {op.portal_id for op in succeeded if op.kind != "delete" and op.portal_id}
+    for op in succeeded:
+        if op.kind == "delete" and op.portal_id:
+            out.pop(op.portal_id, None)
+    if wanted:
+        fresh = baseline_from_features(
+            [f for f in local if f.global_id in wanted], dict(stamps)
+        )
+        out.update(fresh)
+    return out
 
 
 def mass_delete_warning(ops: list[SyncOp], baseline_size: int) -> str | None:
@@ -1055,6 +1139,9 @@ class _PushOutcome:
     """(qgis fid, portal feature id) for every successfully pushed
     create, so the GUI callback can write the ids back into the
     layer's portal-id column."""
+    succeeded: list[SyncOp] = field(default_factory=list)
+    """Every op the portal accepted, so a partly failed sync can move the
+    baseline for exactly those and leave the rest pending."""
 
 
 #: Shown when the portal refuses a write because the feature changed
