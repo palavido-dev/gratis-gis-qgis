@@ -715,3 +715,122 @@ class TestDeleteOfAFeatureAlreadyGone:
         client = SimpleNamespace(features=SimpleNamespace(delete=delete))
         with pytest.raises(PortalError):
             dialog_mod._apply_op(client, item_id="i", layer_id="l", op=self._op())
+
+
+class TestPartialSyncThenResync:
+    """A sync where some changes land and some fail, then a second sync.
+
+    Runs the real planner, the real op sender and the real baseline merge
+    end to end with a stand-in portal client, because the QGIS dialog
+    itself cannot be driven here. The second sync must send only what
+    failed the first time.
+    """
+
+    def _sync(
+        self,
+        dialog_mod: ModuleType,
+        live: list[Any],
+        baseline: dict[str, Any],
+        client: Any,
+    ) -> tuple[list[Any], list[Any], dict[str, Any]]:
+        from gratisgis_qgis.edit.sync import build_sync_plan
+        from gratisgis_qgis.offline.sync_state import plan_local_changes
+
+        ops = build_sync_plan(plan_local_changes(live, baseline)).ops
+        succeeded: list[Any] = []
+        failed: list[Any] = []
+        for op in ops:
+            try:
+                dialog_mod._apply_op(client, item_id="i", layer_id="l", op=op)
+            except Exception:
+                failed.append(op)
+            else:
+                succeeded.append(op)
+        stamps = {f.global_id: "t1" for f in live if f.global_id}
+        new_baseline = dialog_mod.merge_partial_baseline(
+            baseline, live, stamps, succeeded
+        )
+        return ops, failed, new_baseline
+
+    def test_second_sync_sends_only_what_failed(self, dialog_mod: ModuleType) -> None:
+        from gratisgis_client.errors import NotFoundError, PortalError
+        from gratisgis_qgis.offline.sync_state import BaselineEntry, LocalFeature
+
+        A, B, C, D, N = (
+            f"0190a5b0-0000-7000-8000-00000000000{i}" for i in (1, 2, 3, 4, 5)
+        )
+
+        def entry(tag: str) -> BaselineEntry:
+            return BaselineEntry(attr_hash=tag, geom_hash=tag, portal_edited_at="t0")
+
+        def feat(gid: str, tag: str) -> LocalFeature:
+            return LocalFeature(
+                qgis_fid=1,
+                global_id=gid,
+                attr_hash=tag,
+                geom_hash=tag,
+                geometry={"type": "Point", "coordinates": [0, 0]},
+                properties={"k": tag},
+            )
+
+        # A and B were edited, C was deleted, D was deleted, N is new.
+        baseline = {A: entry("a0"), B: entry("b0"), C: entry("c0"), D: entry("d0")}
+        live = [feat(A, "a1"), feat(B, "b1"), feat(N, "n1")]
+        broken = {"update": {B}, "create": {N}}
+        gone = {D}
+        sent: list[tuple[str, str]] = []
+
+        def make_client(fail: bool) -> Any:
+            def update(**k: Any) -> None:
+                fid = k["feature_id"]
+                if fail and fid in broken["update"]:
+                    raise PortalError("boom", status=500, body=None)
+                sent.append(("update", fid))
+
+            def delete(**k: Any) -> None:
+                fid = k["feature_id"]
+                if fid in gone:
+                    # Already deleted by someone else.
+                    raise NotFoundError(
+                        "Feature not found",
+                        status=404,
+                        body={"message": "Feature not found"},
+                    )
+                sent.append(("delete", fid))
+
+            def append(**k: Any) -> Any:
+                gid = k["features"][0].global_id
+                if fail and gid in broken["create"]:
+                    raise PortalError("boom", status=500, body=None)
+                sent.append(("create", gid))
+                return SimpleNamespace(global_ids=[gid])
+
+            return SimpleNamespace(
+                features=SimpleNamespace(update=update, delete=delete, append=append)
+            )
+
+        # First sync: B's update and N's create fail; the rest land. D is
+        # already gone, which counts as done.
+        ops1, failed1, baseline1 = self._sync(
+            dialog_mod, live, baseline, make_client(fail=True)
+        )
+        assert {(o.kind, o.portal_id) for o in ops1} == {
+            ("update", A), ("update", B), ("delete", C), ("delete", D), ("create", N),
+        }
+        assert {(o.kind, o.portal_id) for o in failed1} == {("update", B), ("create", N)}
+        assert set(baseline1) == {A, B}  # C and D left, A moved, B stayed
+        assert baseline1[B] == baseline[B]
+
+        # Second sync, portal now healthy: only B and N are sent.
+        sent.clear()
+        ops2, failed2, baseline2 = self._sync(
+            dialog_mod, live, baseline1, make_client(fail=False)
+        )
+        assert {(o.kind, o.portal_id) for o in ops2} == {("update", B), ("create", N)}
+        assert failed2 == []
+        assert sorted(sent) == sorted([("update", B), ("create", N)])
+        assert set(baseline2) == {A, B, N}
+
+        # Third sync: nothing left to send.
+        ops3, _failed3, _ = self._sync(dialog_mod, live, baseline2, make_client(False))
+        assert ops3 == []
