@@ -286,6 +286,19 @@ class PushEditsDialog(QDialog):
             return
         self._target_profile_name = profile_name
 
+        # Before anything is stamped, compared or sent: a view-only user
+        # gets one clear message, not a conflict dialog followed by one
+        # identical failure per change. One quick request, like the
+        # conflict check below; an unknown answer never blocks.
+        if can_edit_item(profile, self._target_item_id) is False:
+            QMessageBox.warning(
+                self,
+                "You cannot edit this layer",
+                "You can view this layer but not edit it, so nothing was "
+                "sent. Ask the layer's owner for edit access.",
+            )
+            return
+
         ok_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         ok_button.setEnabled(False)
         self._layer_combo.setEnabled(False)
@@ -353,16 +366,6 @@ class PushEditsDialog(QDialog):
             failures: list[tuple[SyncOp, str]] = []
             created_ids: list[tuple[int, str]] = []
             attempted = 0
-            # Ask once up front. Without this every op came back as its
-            # own 403 and the user was told to sign in again.
-            if can_edit_item(profile, item_id) is False:
-                message = (
-                    "You can view this layer but not edit it, so nothing "
-                    "was sent. Ask the owner for edit access."
-                )
-                return _PushOutcome(
-                    [(op, message) for op in ops], 0, cancelled=False, created_ids=[]
-                )
             for i, op in enumerate(ops, start=1):
                 if handle.is_canceled():
                     # Return normally so the summary can report how

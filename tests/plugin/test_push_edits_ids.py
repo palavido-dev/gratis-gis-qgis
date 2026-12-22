@@ -224,3 +224,34 @@ class TestCollectEditsRePush:
         assert edit.kind == "create"
         assert edit.portal_id is None
         assert edit.properties == {"name": "x"}
+
+
+class TestViewOnlyUser:
+    """A user who cannot edit gets one message before anything runs."""
+
+    def test_sync_stops_with_one_message_before_stamping_or_sending(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        shown: list[str] = []
+        monkeypatch.setattr(
+            dialog_mod.QMessageBox,
+            "warning",
+            staticmethod(lambda _p, title, _t: shown.append(title)),
+            raising=False,
+        )
+        monkeypatch.setattr(dialog_mod, "can_edit_item", lambda _p, _i: False)
+        touched: list[str] = []
+        monkeypatch.setattr(
+            dialog_mod, "_stamp_minted_ids", lambda *_a: touched.append("stamp") or True
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._plan = SimpleNamespace(ops=[object()], is_empty=False)
+        dlg._connection_combo = SimpleNamespace(currentData=lambda: "demo")
+        dlg._target_item_id = "item"
+        dlg._target_layer_id = "layer"
+        dlg._store = SimpleNamespace(
+            get=lambda _n: SimpleNamespace(is_discovered=True)
+        )
+        dlg._on_push()
+        assert shown == ["You cannot edit this layer"]
+        assert touched == []
