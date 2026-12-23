@@ -1,0 +1,142 @@
+name: Publish to QGIS catalog
+
+# Uploads the plugin zip of a published GitHub release to the official
+# QGIS plugin catalog (plugins.qgis.org). The catalog may still hold the
+# new version for the QGIS team's approval, as with a manual upload.
+#
+# Needs one repository secret, QGIS_PLUGINS_TOKEN: the plugin's upload
+# token from https://plugins.qgis.org/plugins/gratisgis_qgis/tokens/
+# Without it the run says so and skips the upload; the release is not
+# affected.
+#
+# By hand: Actions > Publish to QGIS catalog > Run workflow, give the
+# release tag. "dry run" (the default) checks the zip and the catalog and
+# uploads nothing.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, e.g. v1.0.8
+        required: true
+        type: string
+      dry_run:
+        description: Check everything but do not upload (and do not touch the release)
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: publish-catalog-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+
+jobs:
+  # No secrets in this job. It finds (or builds) the release zip.
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # only to attach a zip when the release has none
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - name: Decide what to publish
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          pre=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.prerelease or .draft')
+          if [ "$pre" = "true" ]; then
+            echo "::notice::$TAG is a pre-release or draft; not publishing to the catalog."
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::$TAG is not a plain version tag (vX.Y.Z); not publishing."
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Get the release zip
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="gratisgis_qgis-$VERSION.zip"
+          mkdir -p out
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+               --pattern "$name" --dir out 2>/dev/null; then
+            echo "Using the zip attached to the release."
+          else
+            echo "No $name on the release; building it from the tag."
+            python scripts/make_zip.py
+            cp "dist/$name" out/
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run: not attaching the built zip to the release."
+            else
+              gh release upload "$TAG" "out/$name" --repo "$GITHUB_REPOSITORY"
+            fi
+          fi
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          name: plugin-zip
+          path: out/*.zip
+          if-no-files-found: error
+
+  # Only this job can read the token. It runs the script from the checked
+  # out commit and the zip from the job above, nothing from pull requests.
+  upload:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-zip
+          path: out
+
+      - name: Upload to the QGIS catalog
+        env:
+          QGIS_PLUGINS_TOKEN: ${{ secrets.QGIS_PLUGINS_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          flags=""
+          if [ "$DRY_RUN" = "true" ]; then flags="--dry-run"; fi
+          python scripts/upload_to_catalog.py "out/gratisgis_qgis-$VERSION.zip" \
+            --version "$VERSION" $flags

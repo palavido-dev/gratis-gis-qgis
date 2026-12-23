@@ -88,3 +88,24 @@ manual edit.
 (Coming with Phase 1.) Tests that require QGIS APIs (providers,
 Browser panel) run via `pytest-qgis`. See `tests/qgis/` for the
 fixtures setup once that lands.
+
+## Publishing a release to the QGIS catalog
+
+Publishing a (non pre-release) GitHub release named `vX.Y.Z` runs the
+"Publish to QGIS catalog" workflow. It takes the
+`gratisgis_qgis-X.Y.Z.zip` attached to the release (or builds it from the
+tag and attaches it), checks that `metadata.txt` says `X.Y.Z`, and uploads
+it to plugins.qgis.org with `scripts/upload_to_catalog.py`. The QGIS team
+may still need to approve the version, as with a manual upload.
+
+- One-time setup: create an upload token on the plugin's page at
+  `https://plugins.qgis.org/plugins/gratisgis_qgis/tokens/` and save it as
+  the repository secret `QGIS_PLUGINS_TOKEN`. Without the secret the
+  workflow prints a warning and uploads nothing.
+- Re-run or test by hand: Actions > Publish to QGIS catalog > Run workflow
+  with the release tag. "Dry run" (the default) uploads nothing.
+- A version already in the catalog is skipped, so re-runs are safe.
+- Pre-releases such as `v1.0.8-test` are never published to the catalog.
+- The catalog's web form asks six confirmations (zip structure, repo matches
+  the zip, English description, valid links, tested, contact email). The
+  upload API does not ask them; each automatic upload stands in for them.
