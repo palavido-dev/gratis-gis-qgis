@@ -92,20 +92,59 @@ fixtures setup once that lands.
 ## Publishing a release to the QGIS catalog
 
 Publishing a (non pre-release) GitHub release named `vX.Y.Z` runs the
-"Publish to QGIS catalog" workflow. It takes the
-`gratisgis_qgis-X.Y.Z.zip` attached to the release (or builds it from the
-tag and attaches it), checks that `metadata.txt` says `X.Y.Z`, and uploads
-it to plugins.qgis.org with `scripts/upload_to_catalog.py`. The QGIS team
-may still need to approve the version, as with a manual upload.
+"Publish to QGIS catalog" workflow. It builds `gratisgis_qgis-X.Y.Z.zip`
+from the tag's exact commit, fails if a zip attached to the release
+differs from that build (attaching the build when there is none), checks
+that `metadata.txt` says `X.Y.Z`, and uploads it to plugins.qgis.org with
+`scripts/upload_to_catalog.py`. The QGIS team may still need to approve
+the version, as with a manual upload.
 
-- One-time setup: create an upload token on the plugin's page at
-  `https://plugins.qgis.org/plugins/gratisgis_qgis/tokens/` and save it as
-  the repository secret `QGIS_PLUGINS_TOKEN`. Without the secret the
-  workflow prints a warning and uploads nothing.
-- Re-run or test by hand: Actions > Publish to QGIS catalog > Run workflow
-  with the release tag. "Dry run" (the default) uploads nothing.
-- A version already in the catalog is skipped, so re-runs are safe.
+- The upload token is the secret `QGIS_CATALOG_TOKEN` in the environment
+  `qgis-catalog`, which only runs on `v*.*.*` tags. It is deliberately not
+  a repository secret, which any branch workflow could read. Without it
+  the workflow prints a warning and uploads nothing.
+- A version already in the catalog is skipped, so re-runs are safe. This
+  relies on the catalog's "already exists ... version number" message for
+  versions still waiting for approval.
+- Dry run (the default for manual runs, any branch):
+  `gh workflow run publish-catalog.yml -f tag=vX.Y.Z`
+- Manual real upload, for a tag that contains this workflow:
+  `gh workflow run publish-catalog.yml --ref vX.Y.Z -f tag=vX.Y.Z -f dry_run=false`
 - Pre-releases such as `v1.0.8-test` are never published to the catalog.
-- The catalog's web form asks six confirmations (zip structure, repo matches
-  the zip, English description, valid links, tested, contact email). The
-  upload API does not ask them; each automatic upload stands in for them.
+
+### One-time repository setup (owner, from a signed-in `gh`)
+
+```
+# 1. Environment that only release tags can use
+gh api -X PUT repos/palavido-dev/gratis-gis-qgis/environments/qgis-catalog \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/palavido-dev/gratis-gis-qgis/environments/qgis-catalog/deployment-branch-policies \
+  -f name='v*.*.*' -f type=tag
+
+# 2. Release tags cannot be moved or deleted (repository admins may bypass)
+gh api -X POST repos/palavido-dev/gratis-gis-qgis/rulesets --input - <<'JSON'
+{"name":"release tags are permanent","target":"tag","enforcement":"active",
+ "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},
+ "rules":[{"type":"update"},{"type":"deletion"}],
+ "bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]}
+JSON
+
+# 3. Remove the old repository-level secret
+gh secret delete QGIS_PLUGINS_TOKEN --repo palavido-dev/gratis-gis-qgis
+```
+
+Then create a fresh token at
+`https://plugins.qgis.org/plugins/gratisgis_qgis/tokens/`, add it at
+`https://github.com/palavido-dev/gratis-gis-qgis/settings/environments`
+(qgis-catalog, Add environment secret, name `QGIS_CATALOG_TOKEN`), and delete
+the old token on the same catalog page.
+
+The tag ruleset still allows creating tags (`v1.0.8`, `v1.0.8-test`), so
+today's tagging flow is unaffected; it only blocks moving or deleting one.
+Retiring a mistaken `-test` tag needs an admin bypass.
+
+The catalog's web form asks six confirmations (zip structure, repo matches
+the zip, English description, valid links, tested, contact email). The
+upload API does not ask them; each automatic upload stands in for them, so
+treat them as the release checklist before publishing.
