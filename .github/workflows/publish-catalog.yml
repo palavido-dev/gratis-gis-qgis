@@ -1,0 +1,170 @@
+name: Publish to QGIS catalog
+
+# Uploads the plugin zip of a published GitHub release to the official
+# QGIS plugin catalog (plugins.qgis.org). The catalog may still hold the
+# new version for the QGIS team's approval, as with a manual upload.
+#
+# The upload token lives in the protected environment "qgis-catalog"
+# (secret QGIS_CATALOG_TOKEN), which only release tags (v*.*.*) can use,
+# so no branch workflow can read it. Setup commands: docs/development.md.
+# Without the secret the run says so and skips the upload; the release is
+# not affected.
+#
+# The zip is always built here from the tag's exact commit. If the release
+# has a zip attached, it must match that build, or the run fails.
+#
+# By hand: gh workflow run publish-catalog.yml --ref <tag> -f tag=<tag> \
+#   -f dry_run=false   (a real upload must be dispatched on the tag itself;
+#   a dry run, the default, can be dispatched from any branch and needs no token)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, e.g. v1.0.8
+        required: true
+        type: string
+      dry_run:
+        description: Check everything but do not upload (and do not touch the release)
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: publish-catalog-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+
+jobs:
+  # No secrets in this job. It builds the zip from the tag's commit.
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # only to attach the built zip when the release has none
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - name: Decide what to publish
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          pre=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.prerelease or .draft')
+          if [ "$pre" = "true" ]; then
+            echo "::notice::$TAG is a pre-release or draft; not publishing to the catalog."
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::$TAG is not a plain version tag (vX.Y.Z); not publishing."
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # The commit the tag points at, resolved once; every job uses it.
+          sha=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha)
+          echo "Tag $TAG is commit $sha"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          ref: ${{ steps.plan.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Build the zip from the tag
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="gratisgis_qgis-$VERSION.zip"
+          python scripts/make_zip.py
+          mkdir -p out attached
+          cp "dist/$name" out/
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+               --pattern "$name" --dir attached 2>/dev/null; then
+            python scripts/compare_zips.py "out/$name" "attached/$name"
+          elif [ "$DRY_RUN" = "true" ]; then
+            echo "No $name on the release; dry run, not attaching the built zip."
+          else
+            echo "No $name on the release; attaching the built zip."
+            gh release upload "$TAG" "out/$name" --repo "$GITHUB_REPOSITORY"
+          fi
+          ls -l out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.publish == 'true'
+        with:
+          name: plugin-zip
+          path: out/*.zip
+          if-no-files-found: error
+
+  # Dry run: needs no token and no environment, so it can run from any branch.
+  dry-run:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true' && github.event_name == 'workflow_dispatch' && inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: plugin-zip
+          path: out
+
+      - name: Check everything, upload nothing
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 scripts/upload_to_catalog.py "out/gratisgis_qgis-$VERSION.zip" --version "$VERSION" --dry-run
+
+  # The only job that can read the token. The environment only admits runs on
+  # a v*.*.* tag, and the code that runs is the tag's own commit.
+  upload:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+    runs-on: ubuntu-latest
+    environment: qgis-catalog
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Run only the tagged commit's code
+        env:
+          WANT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$WANT" ] || { echo "::error::checkout is not the tag's commit"; exit 1; }
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: plugin-zip
+          path: out
+
+      - name: Upload to the QGIS catalog
+        env:
+          QGIS_PLUGINS_TOKEN: ${{ secrets.QGIS_CATALOG_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 scripts/upload_to_catalog.py "out/gratisgis_qgis-$VERSION.zip" --version "$VERSION"
