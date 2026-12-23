@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"
 import compare_zips as cz
 
 
-def _make(path: Path, files: dict[str, str], date: tuple[int, ...] = (2026, 1, 1, 0, 0, 0)) -> Path:
+def _make(path: Path, files: dict[str, str], date: tuple[int, int, int, int, int, int] = (2026, 1, 1, 0, 0, 0)) -> Path:
     with zipfile.ZipFile(path, "w") as zf:
         for name, text in files.items():
             zf.writestr(zipfile.ZipInfo(name, date), text)
