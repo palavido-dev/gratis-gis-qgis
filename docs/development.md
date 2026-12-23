@@ -122,11 +122,11 @@ gh api -X PUT repos/palavido-dev/gratis-gis-qgis/environments/qgis-catalog \
 gh api -X POST repos/palavido-dev/gratis-gis-qgis/environments/qgis-catalog/deployment-branch-policies \
   -f name='v*.*.*' -f type=tag
 
-# 2. Release tags cannot be moved or deleted (repository admins may bypass)
+# 2. Only repository admins can create, move or delete v* tags
 gh api -X POST repos/palavido-dev/gratis-gis-qgis/rulesets --input - <<'JSON'
 {"name":"release tags are permanent","target":"tag","enforcement":"active",
  "conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},
- "rules":[{"type":"update"},{"type":"deletion"}],
+ "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"}],
  "bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]}
 JSON
 
@@ -140,9 +140,11 @@ Then create a fresh token at
 (qgis-catalog, Add environment secret, name `QGIS_CATALOG_TOKEN`), and delete
 the old token on the same catalog page.
 
-The tag ruleset still allows creating tags (`v1.0.8`, `v1.0.8-test`), so
-today's tagging flow is unaffected; it only blocks moving or deleting one.
-Retiring a mistaken `-test` tag needs an admin bypass.
+The tag ruleset means only repository admins can create `v*` tags (so
+nobody can tag an unreviewed commit to reach the token) and nobody can move
+or delete one. Every release so far was tagged by the owner, so tagging
+`v1.0.x` and `v1.0.x-test` works as today. Retiring a mistaken tag needs an
+admin bypass.
 
 The catalog's web form asks six confirmations (zip structure, repo matches
 the zip, English description, valid links, tested, contact email). The
