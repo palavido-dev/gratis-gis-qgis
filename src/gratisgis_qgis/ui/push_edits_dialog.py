@@ -100,6 +100,7 @@ from ..offline.sync_state import (
     Conflict,
     LocalFeature,
     find_conflicts,
+    find_restorable_ids,
     plan_local_changes,
 )
 from ..portal import can_edit_item, get_client
@@ -319,6 +320,12 @@ class PushEditsDialog(QDialog):
         if sync_layer is not None and not self._safe_to_send(sync_layer):
             return
 
+        # Before any id is minted: a row whose portal id was blanked
+        # would otherwise be stamped with a NEW id below and sent as a
+        # create, with the feature it was planned as a delete.
+        if sync_layer is not None and self._offer_id_restores(sync_layer):
+            return
+
         ok_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         ok_button.setEnabled(False)
         self._layer_combo.setEnabled(False)
@@ -428,6 +435,56 @@ class PushEditsDialog(QDialog):
         )
 
     # ----- Conflicts -----
+
+    def _offer_id_restores(self, layer: QgsVectorLayer) -> bool:
+        """Offer blanked portal ids back to their rows (issue #10).
+
+        Returns True when ids were put back, in which case the change
+        list has been rebuilt and the caller must stop: the person
+        should see the corrected list before anything is sent. Returns
+        False to carry on with the sync as planned, which is also what
+        happens when the offer is declined or nothing matches.
+        """
+        gpkg_path = _gpkg_path_from_source(layer.source())
+        if (
+            gpkg_path is None
+            or read_clone_source(gpkg_path) is None
+            or not has_baseline(gpkg_path)
+        ):
+            return False
+        restores = find_restorable_ids(read_local_features(layer), read_baseline(gpkg_path))
+        if not restores:
+            return False
+
+        answer = QMessageBox.question(
+            self,
+            "Put the portal ids back?",
+            restore_ids_prompt(len(restores)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+
+        if not _write_portal_ids(layer, restores):
+            QMessageBox.warning(
+                self,
+                "Ids not restored",
+                "The original ids could not be written into the local "
+                "file. Nothing was sent. You can sync anyway, but those "
+                "features will be deleted on the portal and created "
+                "again.",
+            )
+            return True
+
+        self._on_layer_changed()
+        QMessageBox.information(
+            self,
+            "Ids restored",
+            "The original ids are back. Check the updated change list, "
+            "then press OK again to sync.",
+        )
+        return True
 
     def _safe_to_send(self, layer: QgsVectorLayer) -> bool:
         """Refuse what could wipe the portal layer; confirm big deletes."""
@@ -711,6 +768,27 @@ class PushEditsDialog(QDialog):
 #: readable. A list of 400 rows in a message box is a wall the user
 #: dismisses without reading, which is the opposite of the point.
 CONFLICT_DETAIL_LIMIT = 10
+
+
+def restore_ids_prompt(count: int) -> str:
+    """The question asked before blanked portal ids are put back."""
+    if count == 1:
+        lead = (
+            "1 feature has no portal id but has exactly the same shape as "
+            "a feature this sync would delete."
+        )
+    else:
+        lead = (
+            f"{count} features have no portal id but have exactly the same "
+            "shape as features this sync would delete."
+        )
+    return (
+        f"{lead} This usually means the id was cleared, for example by "
+        "the field calculator, Refactor fields or a paste.\n\n"
+        "Put the original ids back? If you don't, Sync will delete those "
+        "features on the portal and create new ones, which loses their "
+        "ids, photos and related records."
+    )
 
 
 def conflict_summary(
@@ -1334,6 +1412,31 @@ def _stamp_minted_ids(
             return False
     except Exception:
         _log.exception("could not stamp minted ids")
+        return False
+    return True
+
+
+def _write_portal_ids(layer: QgsVectorLayer, ids: dict[int, str]) -> bool:
+    """Write portal ids into the clone's id column, all or nothing.
+
+    Used to put blanked ids back. Returns False, with nothing changed,
+    if the column is missing or the write cannot be committed.
+    """
+    try:
+        index = layer.fields().indexOf(PORTAL_ID_PROPERTY)
+        if index < 0:
+            _log.warning("clone layer has no %r column", PORTAL_ID_PROPERTY)
+            return False
+        if not layer.startEditing():
+            return False
+        for fid, portal_id in ids.items():
+            layer.changeAttributeValue(fid, index, portal_id)
+        if not layer.commitChanges():
+            _log.warning("could not commit restored ids: %s", layer.commitErrors())
+            layer.rollBack()
+            return False
+    except Exception:
+        _log.exception("could not restore portal ids")
         return False
     return True
 
