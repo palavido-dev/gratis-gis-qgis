@@ -482,7 +482,7 @@ class PushEditsDialog(QDialog):
             self,
             "Ids restored",
             "The original ids are back. Check the updated change list, "
-            "then press OK again to sync.",
+            "then press Sync again.",
         )
         return True
 
