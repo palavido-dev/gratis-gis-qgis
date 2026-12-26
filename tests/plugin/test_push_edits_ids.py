@@ -1067,3 +1067,194 @@ class TestPushLoopAndFinish:
         dlg = self._dialog(dialog_mod, monkeypatch)
         self._finish(dlg, dialog_mod, outcome, is_clone=False)
         assert dlg._calls == []
+
+
+class _FakeRestoreLayer:
+    """Just enough of a clone layer to write ids into, all or nothing.
+
+    Changes sit in an edit buffer until commit, like QGIS: ``saved`` only
+    holds what was committed, and ``rollBack`` drops the buffer and leaves
+    edit mode.
+    """
+
+    def __init__(
+        self,
+        field_names: list[str],
+        *,
+        commit_ok: bool = True,
+        refuse_fid: int | None = None,
+        raise_on_fid: int | None = None,
+    ) -> None:
+        self._fields = _FakeFields(field_names)
+        self._commit_ok = commit_ok
+        self._refuse_fid = refuse_fid
+        self._raise_on_fid = raise_on_fid
+        self.changed: list[tuple[int, int, str]] = []
+        self.saved: list[tuple[int, int, str]] = []
+        self.editing = False
+        self.rolled_back = False
+        self.commit_calls = 0
+
+    def source(self) -> str:  # QGIS API name
+        return "/tmp/t.gpkg|layername=piers"
+
+    def fields(self) -> _FakeFields:  # QGIS API name
+        return self._fields
+
+    def startEditing(self) -> bool:  # QGIS API name
+        self.editing = True
+        return True
+
+    def changeAttributeValue(self, fid: int, idx: int, value: str) -> bool:  # QGIS API name
+        if fid == self._raise_on_fid:
+            raise RuntimeError("provider error")
+        if fid == self._refuse_fid:
+            return False
+        self.changed.append((fid, idx, value))
+        return True
+
+    def commitChanges(self) -> bool:  # QGIS API name
+        self.commit_calls += 1
+        if self._commit_ok:
+            self.saved.extend(self.changed)
+            self.changed = []
+            self.editing = False
+        return self._commit_ok
+
+    def commitErrors(self) -> list[str]:  # QGIS API name
+        return ["locked"]
+
+    def rollBack(self) -> bool:  # QGIS API name
+        self.rolled_back = True
+        self.changed = []
+        self.editing = False
+        return True
+
+
+class TestRestoreBlankedIds:
+    """Issue #10, part 1: offer a blanked portal id back before syncing."""
+
+    def _setup(
+        self,
+        dialog_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        restores: dict[int, str],
+        answer: str = "yes",
+        commit_ok: bool = True,
+    ) -> tuple[Any, _FakeRestoreLayer, list[str]]:
+        sb = dialog_mod.QMessageBox
+        sb.StandardButton = SimpleNamespace(Yes=1, No=2)
+        shown: list[str] = []
+
+        def note(_p: Any, title: str, *_a: Any) -> Any:
+            shown.append(title)
+            return sb.StandardButton.Yes if answer == "yes" else sb.StandardButton.No
+
+        for name in ("information", "warning", "question"):
+            monkeypatch.setattr(sb, name, staticmethod(note), raising=False)
+        monkeypatch.setattr(dialog_mod, "read_clone_source", lambda _p: SimpleNamespace())
+        monkeypatch.setattr(dialog_mod, "has_baseline", lambda _p: True)
+        monkeypatch.setattr(dialog_mod, "read_baseline", lambda _p: {})
+        monkeypatch.setattr(dialog_mod, "read_local_features", lambda _l: [])
+        monkeypatch.setattr(dialog_mod, "find_restorable_ids", lambda _live, _b: restores)
+
+        layer = _FakeRestoreLayer(["name", PORTAL_ID_PROPERTY], commit_ok=commit_ok)
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg.replanned = 0
+        dlg._on_layer_changed = lambda: setattr(dlg, "replanned", dlg.replanned + 1)  # type: ignore[method-assign]
+        return dlg, layer, shown
+
+    def test_nothing_to_restore_asks_nothing(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dlg, layer, shown = self._setup(dialog_mod, monkeypatch, restores={})
+        assert dlg._offer_id_restores(layer) is False
+        assert shown == []
+        assert layer.changed == []
+
+    def test_yes_writes_the_ids_back_and_stops_to_show_the_new_list(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dlg, layer, shown = self._setup(dialog_mod, monkeypatch, restores={7: "gid-a"})
+        assert dlg._offer_id_restores(layer) is True
+        assert layer.saved == [(7, 1, "gid-a")]
+        assert dlg.replanned == 1
+        assert shown == ["Put the portal ids back?", "Ids restored"]
+
+    def test_no_leaves_the_file_alone_and_carries_on(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dlg, layer, shown = self._setup(
+            dialog_mod, monkeypatch, restores={7: "gid-a"}, answer="no"
+        )
+        assert dlg._offer_id_restores(layer) is False
+        assert layer.changed == []
+        assert dlg.replanned == 0
+        assert shown == ["Put the portal ids back?"]
+
+    def test_a_failed_write_rolls_back_and_sends_nothing(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dlg, layer, shown = self._setup(
+            dialog_mod, monkeypatch, restores={7: "gid-a"}, commit_ok=False
+        )
+        assert dlg._offer_id_restores(layer) is True
+        assert layer.rolled_back is True
+        assert dlg.replanned == 0
+        assert shown == ["Put the portal ids back?", "Ids not restored"]
+
+    def test_a_layer_that_is_not_a_clone_is_skipped(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dlg, layer, shown = self._setup(dialog_mod, monkeypatch, restores={7: "gid-a"})
+        monkeypatch.setattr(dialog_mod, "read_clone_source", lambda _p: None)
+        assert dlg._offer_id_restores(layer) is False
+        assert shown == []
+
+    def test_the_prompt_counts_and_names_what_is_lost(self, dialog_mod: ModuleType) -> None:
+        one = dialog_mod.restore_ids_prompt(1)
+        three = dialog_mod.restore_ids_prompt(3)
+        assert one.startswith("1 feature has no portal id")
+        assert three.startswith("3 features have no portal id")
+        assert "photos and related records" in three
+
+    def test_missing_id_column_writes_nothing(self, dialog_mod: ModuleType) -> None:
+        layer = _FakeRestoreLayer(["name"])
+        assert dialog_mod._write_portal_ids(layer, {7: "gid-a"}) is False
+        assert layer.changed == []
+
+    def test_a_row_that_cannot_be_changed_rolls_back_the_whole_write(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        layer = _FakeRestoreLayer([dialog_mod.PORTAL_ID_PROPERTY], refuse_fid=8)
+        ids = {7: "gid-a", 8: "gid-b", 9: "gid-c"}
+        assert dialog_mod._write_portal_ids(layer, ids) is False
+        assert layer.rolled_back is True
+        assert layer.commit_calls == 0
+        assert layer.saved == []
+        assert layer.editing is False
+
+    def test_an_error_partway_rolls_back_and_leaves_edit_mode(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        layer = _FakeRestoreLayer([dialog_mod.PORTAL_ID_PROPERTY], raise_on_fid=8)
+        ids = {7: "gid-a", 8: "gid-b", 9: "gid-c"}
+        assert dialog_mod._write_portal_ids(layer, ids) is False
+        assert layer.rolled_back is True
+        assert layer.commit_calls == 0
+        assert layer.saved == []
+        assert layer.editing is False
+
+    def test_all_ids_are_saved_together_when_every_row_changes(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        layer = _FakeRestoreLayer([dialog_mod.PORTAL_ID_PROPERTY])
+        ids = {7: "gid-a", 8: "gid-b"}
+        assert dialog_mod._write_portal_ids(layer, ids) is True
+        assert [(fid, value) for fid, _idx, value in layer.saved] == [
+            (7, "gid-a"),
+            (8, "gid-b"),
+        ]
+        assert layer.rolled_back is False
+        assert layer.editing is False
