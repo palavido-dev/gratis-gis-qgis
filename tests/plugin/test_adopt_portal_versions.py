@@ -213,3 +213,189 @@ def test_a_failed_baseline_write_is_asked_about_again_not_marked_synced(
     assert world.baseline[A].portal_edited_at == "t0"
     changes = plan_local_changes(world.read_local(None), world.baseline)
     assert all(c.properties != {"n": "mine"} for c in changes)
+
+
+# ---- plan_adoption: fields the portal sent no key for -------------------
+
+
+def _portal_body() -> dict[str, Any]:
+    def feat(pid: str, props: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "Feature", "id": pid, "geometry": None, "properties": props}
+
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            feat(A, {"n": "theirs"}),  # no "x": the portal holds no value for it
+            feat(B, {"n": "two", "x": "b"}),
+        ],
+    }
+
+
+def test_fields_the_portal_sent_no_key_for_are_written_as_null() -> None:
+    from gratisgis_qgis.offline.sync_state import Conflict
+
+    portal = portal_features_by_id(_portal_body())
+    write, delete = adopt.plan_adoption([Conflict(A, 1, "update", "x")], portal)
+    assert delete == set()
+    assert write[0]["properties"]["x"] is None
+    assert write[0]["properties"]["n"] == "theirs"
+    # Only the schema is filled in; nothing the portal never mentioned.
+    assert "local_only" not in write[0]["properties"]
+
+
+# ---- apply_portal_versions on a fake layer ------------------------------
+
+
+class _Fields:
+    def __init__(self, names: list[str]) -> None:
+        self._names = names
+
+    def indexOf(self, name: str) -> int:
+        return self._names.index(name) if name in self._names else -1
+
+
+class _Feat:
+    def __init__(self, fields: _Fields | None = None) -> None:
+        self.values: dict[str, Any] = {}
+        self._fields = fields
+        self.geometry = "unset"
+
+    def setAttribute(self, index: int, value: Any) -> None:
+        assert self._fields is not None
+        self.values[self._fields._names[index]] = value
+
+    def setGeometry(self, geometry: Any) -> None:
+        self.geometry = geometry
+
+
+class _Layer:
+    def __init__(self, names: list[str], spatial: bool) -> None:
+        self._fields = _Fields(names)
+        self._spatial = spatial
+        self.rows: dict[int, dict[str, Any]] = {}
+        self.geometry_changes: list[int] = []
+        self.committed = False
+
+    def isSpatial(self) -> bool:
+        return self._spatial
+
+    def fields(self) -> _Fields:
+        return self._fields
+
+    def getFeatures(self) -> list[Any]:
+        names = self._fields._names
+        out = []
+        for fid, row in self.rows.items():
+            f = _Feat(self._fields)
+            f.id = lambda fid=fid: fid  # type: ignore[attr-defined]
+            f.attribute = lambda i, row=row, names=names: row.get(names[i])  # type: ignore[attr-defined]
+            out.append(f)
+        return out
+
+    def startEditing(self) -> bool:
+        return True
+
+    def changeGeometry(self, fid: int, geometry: Any) -> bool:
+        if not self._spatial:
+            return False
+        self.geometry_changes.append(fid)
+        return True
+
+    def changeAttributeValue(self, fid: int, index: int, value: Any) -> bool:
+        self.rows[fid][self._fields._names[index]] = value
+        return True
+
+    def addFeature(self, feature: Any) -> bool:
+        return True
+
+    def deleteFeature(self, fid: int) -> bool:
+        self.rows.pop(fid, None)
+        return True
+
+    def commitChanges(self) -> bool:
+        self.committed = True
+        return True
+
+    def commitErrors(self) -> list[str]:
+        return []
+
+    def rollBack(self) -> None:
+        pass
+
+
+@pytest.fixture
+def fake_qgis(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+
+    core = types.ModuleType("qgis.core")
+    core.QgsFeature = lambda fields=None: _Feat(fields)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "qgis", types.ModuleType("qgis"))
+    monkeypatch.setitem(sys.modules, "qgis.core", core)
+
+    def load(features: list[dict[str, Any]]) -> list[Any]:
+        return [
+            (
+                str(f["properties"][PORTAL_ID_PROPERTY]),
+                "geom",
+                dict(f["properties"]),
+            )
+            for f in features
+        ]
+
+    monkeypatch.setattr(adopt, "_load_through_ogr", load)
+
+
+def _plan() -> list[dict[str, Any]]:
+    from gratisgis_qgis.offline.sync_state import Conflict
+
+    portal = portal_features_by_id(_portal_body())
+    return adopt.plan_adoption([Conflict(A, 1, "update", "x")], portal)[0]
+
+
+def test_a_value_typed_locally_into_a_field_the_portal_has_empty_is_cleared(
+    fake_qgis: None,
+) -> None:
+    layer = _Layer(["_portal_id", "n", "x", "local_only"], spatial=True)
+    layer.rows[1] = {"_portal_id": A, "n": "mine", "x": "typed", "local_only": "keep me"}
+    adopt.apply_portal_versions(layer, _plan(), set())
+    assert layer.rows[1]["x"] is None
+    assert layer.rows[1]["n"] == "theirs"
+    assert layer.rows[1]["local_only"] == "keep me"
+    assert layer.geometry_changes == [1]
+
+
+def test_a_table_clone_does_not_get_a_geometry_change(fake_qgis: None) -> None:
+    layer = _Layer(["_portal_id", "n", "x"], spatial=False)
+    layer.rows[1] = {"_portal_id": A, "n": "mine", "x": "typed"}
+    adopt.apply_portal_versions(layer, _plan(), set())
+    assert layer.geometry_changes == []
+    assert layer.rows[1]["n"] == "theirs"
+    assert layer.committed
+
+
+# ---- two local rows sharing a portal id ---------------------------------
+
+
+def test_use_theirs_is_refused_when_two_local_rows_share_the_id(world: World) -> None:
+    conflicts = world.conflicts()
+    original = world.read_local
+
+    def twice(layer: Any) -> list[LocalFeature]:
+        rows = original(layer)
+        return [*rows, _local(A, {"n": "copy"})]
+
+    before_local = dict(world.local)
+    before_baseline = dict(world.baseline)
+    with pytest.raises(adopt.AdoptRefused, match="more than once"):
+        adopt_portal_versions(
+            None,
+            "x.gpkg",
+            conflicts,
+            portal_features_by_id(world.body()),
+            world.stamps(),
+            write_local=world.write_local,
+            read_local=twice,
+        )
+    assert world.local == before_local
+    assert world.baseline == before_baseline

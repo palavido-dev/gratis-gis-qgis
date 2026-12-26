@@ -79,7 +79,7 @@ from ..edit.sync import (
     summarize_plan,
 )
 from ..log import get_logger
-from ..offline.adopt import adopt_portal_versions, portal_features_by_id
+from ..offline.adopt import AdoptRefused, adopt_portal_versions, portal_features_by_id
 from ..offline.clone import (
     CLONE_SOURCE_TABLE,
     PORTAL_ID_PROPERTY,
@@ -603,6 +603,9 @@ class PushEditsDialog(QDialog):
             adopt_portal_versions(
                 layer, gpkg_path, conflicts, self._portal_features, self._portal_stamps
             )
+        except AdoptRefused as e:
+            QMessageBox.warning(self, "Cannot use the portal's versions", str(e))
+            return False
         except Exception as e:
             _log.exception("could not take the portal's versions")
             QMessageBox.critical(

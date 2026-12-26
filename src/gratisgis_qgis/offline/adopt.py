@@ -54,6 +54,25 @@ def portal_features_by_id(body: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+class AdoptRefused(Exception):
+    """"Use theirs" cannot be done safely for these rows; nothing was changed."""
+
+
+def portal_field_names(portal: Mapping[str, dict[str, Any]]) -> set[str]:
+    """Every property key the portal sent on any feature of the layer.
+
+    The portal leaves out keys for fields it holds no value for, so a single
+    row's keys are not the layer's fields. The union over the whole download
+    is the closest thing to the portal layer's schema the download carries.
+    """
+    names: set[str] = set()
+    for feature in portal.values():
+        properties = feature.get("properties")
+        if isinstance(properties, dict):
+            names.update(str(k) for k in properties)
+    return names
+
+
 def plan_adoption(
     conflicts: Iterable[Conflict],
     portal: Mapping[str, dict[str, Any]],
@@ -64,6 +83,7 @@ def plan_adoption(
     version (replacing the local row, or putting it back when the person had
     deleted it locally). A row the portal no longer has is removed locally.
     """
+    schema = portal_field_names(portal)
     write: list[dict[str, Any]] = []
     delete: set[str] = set()
     for conflict in conflicts:
@@ -71,7 +91,12 @@ def plan_adoption(
         if feature is None:
             delete.add(conflict.global_id)
         else:
-            write.append(feature)
+            # A field the portal sent no key for is empty there: write NULL,
+            # or a value typed locally would survive and be recorded as synced.
+            properties = dict(feature.get("properties") or {})
+            for name in schema:
+                properties.setdefault(name, None)
+            write.append({**feature, "properties": properties})
     return write, delete
 
 
@@ -118,10 +143,24 @@ def adopt_portal_versions(
     the rows already match the portal and will simply be asked about again.
     """
     conflict_list = list(conflicts)
+    reader = read_local or read_local_features
+    wanted = {c.global_id for c in conflict_list}
+    seen: dict[str, int] = {}
+    for existing in reader(layer):
+        if existing.global_id in wanted:
+            seen[existing.global_id] = seen.get(existing.global_id, 0) + 1
+    shared = sorted(pid for pid, n in seen.items() if n > 1)
+    if shared:
+        raise AdoptRefused(
+            f"{len(shared)} of these features exist more than once in your "
+            "file (a copied feature keeps the original's id), so there is no "
+            "single row to replace. Overwrite with mine or Skip instead, or "
+            "delete the copy and sync again."
+        )
     write, delete = plan_adoption(conflict_list, portal)
     (write_local or apply_portal_versions)(layer, write, delete)
     adopted = [str(f["properties"][PORTAL_ID_PROPERTY]) for f in write]
-    local = (read_local or read_local_features)(layer)
+    local = reader(layer)
     write_baseline(
         gpkg_path,
         baseline_after_adopting(read_baseline(gpkg_path), local, adopted, delete, stamps),
@@ -141,6 +180,8 @@ def apply_portal_versions(
     from qgis.core import QgsFeature  # type: ignore[import-not-found]
 
     loaded = _load_through_ogr(features)
+    # A table has no geometry to set; QGIS refuses a geometry change on one.
+    spatial = bool(layer.isSpatial())
     fields = layer.fields()
     id_index = fields.indexOf(PORTAL_ID_PROPERTY)
     if id_index < 0:
@@ -158,7 +199,8 @@ def apply_portal_versions(
             fid = local_fids.get(pid)
             if fid is None:
                 feature = QgsFeature(fields)
-                feature.setGeometry(geometry)
+                if spatial:
+                    feature.setGeometry(geometry)
                 for name, value in attributes.items():
                     index = fields.indexOf(name)
                     if index >= 0:
@@ -166,7 +208,7 @@ def apply_portal_versions(
                 if not layer.addFeature(feature):
                     raise RuntimeError(f"could not restore {pid}")
                 continue
-            if not layer.changeGeometry(fid, geometry):
+            if spatial and not layer.changeGeometry(fid, geometry):
                 raise RuntimeError(f"could not change the geometry of {pid}")
             for name, value in attributes.items():
                 index = fields.indexOf(name)
