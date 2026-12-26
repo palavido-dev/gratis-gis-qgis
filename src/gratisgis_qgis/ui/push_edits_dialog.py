@@ -79,6 +79,7 @@ from ..edit.sync import (
     summarize_plan,
 )
 from ..log import get_logger
+from ..offline.adopt import AdoptRefused, adopt_portal_versions, portal_features_by_id
 from ..offline.clone import (
     CLONE_SOURCE_TABLE,
     PORTAL_ID_PROPERTY,
@@ -146,6 +147,9 @@ class PushEditsDialog(QDialog):
         self._push_task = None
         #: feature id -> head _observation_id from the conflict check's download.
         self._base_heads: dict[str, str] = {}
+        # The portal's features and stamps from the conflict check, kept for "Use theirs".
+        self._portal_features: dict[str, dict[str, Any]] = {}
+        self._portal_stamps: dict[str, str | None] = {}
 
         self._layer_combo = QComboBox()
         self._populate_layer_combo()
@@ -374,8 +378,8 @@ class PushEditsDialog(QDialog):
                     QMessageBox.information(
                         self,
                         "Nothing left to send",
-                        "Every change you had was in conflict and you chose "
-                        "to keep the portal's version.",
+                        "Every change you had was in conflict and none "
+                        "of them was sent.",
                     )
                     ok_button.setEnabled(True)
                     self._layer_combo.setEnabled(True)
@@ -502,6 +506,8 @@ class PushEditsDialog(QDialog):
             )
             stamps = portal_edited_stamps(body)
             self._base_heads = portal_observation_ids(body)
+            self._portal_features = portal_features_by_id(body)
+            self._portal_stamps = stamps
         except Exception as e:
             _log.exception("conflict check failed")
             answer = QMessageBox.question(
@@ -530,13 +536,22 @@ class PushEditsDialog(QDialog):
 
         Returns the ops to send, or None to abandon the sync.
 
-        Two choices only, and no merge. Naming the rows and letting the
+        Three choices, and no merge. Naming the rows and letting the
         user pick a side keeps the dialog honest; a field-by-field
-        merge is not offered. Rows the user does not overwrite are
-        still protected: every write carries the version the conflict
-        check read, so a change that lands after it is refused by the
-        portal instead of replaced. That includes rows the user chose
-        to overwrite, which only replace the change they were shown.
+        merge is not offered.
+
+        - Overwrite with mine: the change is sent, replacing the
+          portal's. Only the change shown is replaced; every write
+          carries the version the conflict check read, so anything
+          newer is refused instead of replaced.
+        - Use theirs: the person's own edit is dropped, the portal's
+          version is written into the local file and recorded as the
+          baseline, so the row is settled and will not come up again.
+        - Skip for now: the rows are not sent and stay changed here,
+          so the next sync asks about them again.
+
+        Cancel is the default button, because "Use theirs" throws
+        away work.
         """
         detail = conflict_summary(conflicts)
 
@@ -548,12 +563,20 @@ class PushEditsDialog(QDialog):
             "else has changed on the portal since you cloned them."
         )
         box.setInformativeText(
-            f"{detail}\n\nSending yours will overwrite theirs. There is no "
-            "way to merge the two automatically."
+            f"{detail}\n\nThere is no way to merge the two automatically. "
+            "Overwrite with mine replaces the portal's version. Use theirs "
+            "replaces everything in those features with the portal's "
+            "version, including any columns you added yourself, and throws "
+            "away your change. Skip for now sends everything else and leaves those "
+            "features unsent; you will be asked about them again next time."
         )
         keep_mine = box.addButton("Overwrite with mine", QMessageBox.ButtonRole.DestructiveRole)
-        keep_theirs = box.addButton("Skip those, send the rest", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
+        use_theirs = box.addButton(
+            "Use theirs (discard my change)", QMessageBox.ButtonRole.DestructiveRole
+        )
+        skip = box.addButton("Skip for now, send the rest", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
         box.exec()
 
         clicked = box.clickedButton()
@@ -563,11 +586,48 @@ class PushEditsDialog(QDialog):
             # agreed to replace. Keep them: anything newer than that
             # still gets refused instead of silently overwritten.
             return ops
-        if clicked is keep_theirs:
+        if clicked is use_theirs:
+            if not self._adopt_theirs(conflicts):
+                return None
+            return ops_without_conflicts(ops, conflicts)
+        if clicked is skip:
             return ops_without_conflicts(ops, conflicts)
         return None
 
-    def _refresh_baseline(self, profile, layer, gpkg_path, item_id, layer_id):
+    def _adopt_theirs(self, conflicts) -> bool:
+        """Write the portal's versions locally; False if that failed."""
+        layer = self._selected_layer()
+        gpkg_path = _gpkg_path_from_source(layer.source()) if layer else None
+        if layer is None or not gpkg_path:
+            return False
+        try:
+            adopt_portal_versions(
+                layer, gpkg_path, conflicts, self._portal_features, self._portal_stamps
+            )
+        except AdoptRefused as e:
+            QMessageBox.warning(self, "Cannot use the portal's versions", str(e))
+            return False
+        except Exception as e:
+            _log.exception("could not take the portal's versions")
+            QMessageBox.critical(
+                self,
+                "Could not use the portal's versions",
+                "Your local file was not fully updated, so nothing was sent. "
+                f"Try again.\n\n{format_error(e)}",
+            )
+            return False
+        return True
+
+    def _refresh_baseline(
+        self,
+        profile,
+        layer,
+        gpkg_path,
+        item_id,
+        layer_id,
+        succeeded=None,
+        written_stamps=None,
+    ):
         """Re-record the clone's baseline after a successful sync.
 
         Without this every change would be sent again on the next sync:
@@ -576,6 +636,11 @@ class PushEditsDialog(QDialog):
         it fails, because a stale baseline costs a duplicate send that
         the portal's dedupe absorbs, whereas failing the whole sync
         after the changes have landed would be worse.
+
+        Only what was sent moves (see ``baseline_after_sync``). Every
+        other feature keeps the entry it had, so a peer's edit that landed
+        during the sync is still noticed on the next one, instead of being
+        recorded as already known.
         """
         try:
             layer.reload()
@@ -584,8 +649,12 @@ class PushEditsDialog(QDialog):
             )
             write_baseline(
                 gpkg_path,
-                baseline_from_features(
-                    read_local_features(layer), portal_edited_stamps(body)
+                baseline_after_sync(
+                    read_baseline(gpkg_path),
+                    read_local_features(layer),
+                    succeeded or [],
+                    written_stamps or {},
+                    portal_edited_stamps(body),
                 ),
             )
         except Exception:
@@ -626,7 +695,13 @@ class PushEditsDialog(QDialog):
             # (or try to delete what is already gone), and leave the
             # failed ones pending.
             self._refresh_baseline_partial(
-                profile, layer, gpkg_path, item_id, layer_id, outcome.succeeded
+                profile,
+                layer,
+                gpkg_path,
+                item_id,
+                layer_id,
+                outcome.succeeded,
+                written_stamps=outcome.written_stamps,
             )
         if outcome.cancelled:
             QMessageBox.warning(
@@ -654,7 +729,15 @@ class PushEditsDialog(QDialog):
             # so only now may the baseline move. Doing it before
             # the send, or after a partial one, would mark unsent
             # work as already synced and lose it silently.
-            self._refresh_baseline(profile, layer, gpkg_path, item_id, layer_id)
+            self._refresh_baseline(
+                profile,
+                layer,
+                gpkg_path,
+                item_id,
+                layer_id,
+                succeeded=outcome.succeeded,
+                written_stamps=outcome.written_stamps,
+            )
         QMessageBox.information(
             self,
             "Synced",
@@ -663,7 +746,14 @@ class PushEditsDialog(QDialog):
         self.accept()
 
     def _refresh_baseline_partial(
-        self, profile, layer, gpkg_path, item_id, layer_id, succeeded
+        self,
+        profile,
+        layer,
+        gpkg_path,
+        item_id,
+        layer_id,
+        succeeded,
+        written_stamps=None,
     ):
         """Record only the changes the portal accepted.
 
@@ -680,12 +770,15 @@ class PushEditsDialog(QDialog):
             body = get_client(profile).features.download_geojson(
                 item_id=item_id, layer_id=layer_id
             )
-            stamps = portal_edited_stamps(body)
-            local = read_local_features(layer)
             write_baseline(
                 gpkg_path,
-                merge_partial_baseline(
-                    read_baseline(gpkg_path), local, stamps, succeeded
+                baseline_after_sync(
+                    read_baseline(gpkg_path),
+                    read_local_features(layer),
+                    succeeded,
+                    written_stamps or {},
+                    portal_edited_stamps(body),
+                    record_untracked=False,
                 ),
             )
         except Exception:
@@ -850,6 +943,68 @@ def merge_partial_baseline(
             [f for f in local if f.global_id in wanted], dict(stamps)
         )
         out.update(fresh)
+    return out
+
+
+def stamps_for_sent(
+    succeeded: list[SyncOp],
+    written_stamps: Mapping[str, str | None],
+    downloaded: Mapping[str, str | None],
+) -> dict[str, str | None]:
+    """The portal's last-edited stamp to record for each feature that was sent.
+
+    An update takes the stamp its own reply carried; None when the reply
+    had none, which later reads as "nothing to compare against" rather
+    than as a conflict. A create takes the stamp from a download made
+    after the send: the portal had never seen that id, so nobody else can
+    have edited it in between. A download is never used for an update,
+    because a peer's edit that landed between our write and the download
+    would be recorded as already known.
+    """
+    out: dict[str, str | None] = {}
+    for op in succeeded:
+        if op.kind == "delete" or not op.portal_id:
+            continue
+        if op.kind == "create":
+            out[op.portal_id] = downloaded.get(op.portal_id)
+        else:
+            out[op.portal_id] = written_stamps.get(op.portal_id)
+    return out
+
+
+def baseline_after_sync(
+    baseline: Mapping[str, BaselineEntry],
+    local: list[LocalFeature],
+    succeeded: list[SyncOp],
+    written_stamps: Mapping[str, str | None],
+    downloaded: Mapping[str, str | None],
+    *,
+    record_untracked: bool = True,
+) -> dict[str, BaselineEntry]:
+    """The baseline once the sent changes have landed.
+
+    Sent features take their local hashes (the planned content, since the
+    dialog is modal) and the stamps from ``stamps_for_sent``; deleted ones
+    leave. Every other feature keeps its stored entry untouched, so a peer
+    edit made during the sync still shows as a conflict next time.
+
+    A feature with an id that the baseline never held and that was not
+    sent is recorded from the local file and the download, as the
+    whole-file refresh always did, so it does not read as new on the next
+    sync. A partly failed sync passes ``record_untracked=False``: there,
+    anything not sent stays pending.
+    """
+    out = merge_partial_baseline(
+        baseline, local, stamps_for_sent(succeeded, written_stamps, downloaded), succeeded
+    )
+    if record_untracked:
+        for feature in local:
+            if feature.global_id and feature.global_id not in out:
+                out[feature.global_id] = BaselineEntry(
+                    attr_hash=feature.attr_hash,
+                    geom_hash=feature.geom_hash,
+                    portal_edited_at=downloaded.get(feature.global_id),
+                )
     return out
 
 
@@ -1139,6 +1294,12 @@ class _PushOutcome:
     succeeded: list[SyncOp] = field(default_factory=list)
     """Every op the portal accepted, so a partly failed sync can move the
     baseline for exactly those and leave the rest pending."""
+    written_stamps: dict[str, str | None] = field(default_factory=dict)
+    """The last-edited stamp each accepted update's own reply carried,
+    keyed by feature id (None when the reply had none). The baseline takes
+    its stamps for sent features from here, not from a download made after
+    the writes, so a peer's edit that landed in between is not recorded as
+    already known."""
 
 
 def _feature_is_gone(exc: NotFoundError) -> bool:
@@ -1176,6 +1337,7 @@ def push_ops(
     failures: list[tuple[SyncOp, str]] = []
     created_ids: list[tuple[int, str]] = []
     succeeded: list[SyncOp] = []
+    written_stamps: dict[str, str | None] = {}
     attempted = 0
     for i, op in enumerate(ops, start=1):
         if is_canceled():
@@ -1187,6 +1349,7 @@ def push_ops(
                 cancelled=True,
                 created_ids=created_ids,
                 succeeded=succeeded,
+                written_stamps=written_stamps,
             )
         try:
             new_id = _apply_op(
@@ -1195,6 +1358,7 @@ def push_ops(
                 layer_id=layer_id,
                 op=op,
                 base_heads=base_heads,
+                written_stamps=written_stamps,
             )
         except ConflictError:
             _log.warning("op hit a newer portal edit: %s", op)
@@ -1214,6 +1378,7 @@ def push_ops(
         cancelled=False,
         created_ids=created_ids,
         succeeded=succeeded,
+        written_stamps=written_stamps,
     )
 
 
@@ -1224,6 +1389,7 @@ def _apply_op(
     layer_id: str,
     op: SyncOp,
     base_heads: dict[str, str] | None = None,
+    written_stamps: dict[str, str | None] | None = None,
 ) -> str | None:
     """Execute one op against the portal.
 
@@ -1260,7 +1426,7 @@ def _apply_op(
             # The planner never emits an update without one; failing
             # loudly beats PATCHing an empty id and misreporting sync.
             raise ValueError("update op without a portal id")
-        client.features.update(
+        result = client.features.update(
             item_id=item_id,
             layer_id=layer_id,
             feature_id=op.portal_id,
@@ -1268,6 +1434,15 @@ def _apply_op(
             properties=op.properties,
             base_observation_id=(base_heads or {}).get(op.portal_id),
         )
+        if written_stamps is not None:
+            stamp = getattr(result, "edited_at", None)
+            written_stamps[op.portal_id] = stamp
+            if stamp is None:
+                _log.warning(
+                    "the portal's reply for %s carried no edit stamp, so conflict "
+                    "checks are off for it until it is downloaded again",
+                    op.portal_id,
+                )
         return None
     if op.kind == "delete":
         if op.portal_id is None:

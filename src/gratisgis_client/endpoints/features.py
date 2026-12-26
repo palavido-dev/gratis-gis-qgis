@@ -115,6 +115,12 @@ class UpdateResult:
     geometry: dict[str, Any] | None = None
     properties: dict[str, Any] | None = None
 
+    @property
+    def edited_at(self) -> str | None:
+        """The feature's last-edited stamp as the write left it, if the reply carried one."""
+        stamp = (self.properties or {}).get("_edited_at")
+        return str(stamp) if stamp else None
+
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> UpdateResult:
         payload = require_dict(data, "UpdateResult")
