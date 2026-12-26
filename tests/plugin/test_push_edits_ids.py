@@ -763,12 +763,14 @@ class TestPartialSyncThenResync:
         dlg._summary_label = SimpleNamespace(setText=lambda _t: None)
         dlg.accept = lambda: None  # type: ignore[method-assign]
 
-        def partial(_p: Any, _l: Any, _g: Any, _i: Any, _li: Any, succeeded: Any) -> None:
+        def partial(
+            _p: Any, _l: Any, _g: Any, _i: Any, _li: Any, succeeded: Any, **_k: Any
+        ) -> None:
             store["baseline"] = dialog_mod.merge_partial_baseline(
                 store["baseline"], live, stamps, succeeded
             )
 
-        def full(*_a: Any) -> None:
+        def full(*_a: Any, **_k: Any) -> None:
             store["baseline"] = dialog_mod.merge_partial_baseline(
                 store["baseline"], live, stamps, outcome.succeeded
             )
@@ -941,9 +943,9 @@ class TestPushLoopAndFinish:
         dlg._summary_label = SimpleNamespace(setText=lambda _t: None)
         dlg.accept = lambda: calls.append(("accept", None))  # type: ignore[method-assign]
         dlg._refresh_baseline_partial = (  # type: ignore[method-assign]
-            lambda *a: calls.append(("partial", a[-1]))
+            lambda *a, **_k: calls.append(("partial", a[-1]))
         )
-        dlg._refresh_baseline = lambda *a: calls.append(("full", None))  # type: ignore[method-assign]
+        dlg._refresh_baseline = lambda *a, **_k: calls.append(("full", None))  # type: ignore[method-assign]
         for name in ("warning", "information", "critical"):
             monkeypatch.setattr(
                 dialog_mod.QMessageBox,
