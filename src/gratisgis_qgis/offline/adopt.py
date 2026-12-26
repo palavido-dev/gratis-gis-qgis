@@ -34,7 +34,7 @@ from .clone import (
     write_baseline,
 )
 from .reader import read_local_features
-from .sync_state import BaselineEntry, Conflict, LocalFeature
+from .sync_state import INTERNAL_PROPERTIES, BaselineEntry, Conflict, LocalFeature
 
 _log = get_logger(__name__)
 
@@ -201,18 +201,15 @@ def apply_portal_versions(
                 feature = QgsFeature(fields)
                 if spatial:
                     feature.setGeometry(geometry)
-                for name, value in attributes.items():
-                    index = fields.indexOf(name)
-                    if index >= 0:
-                        feature.setAttribute(index, value)
+                for name, value in _values_for(fields, attributes).items():
+                    feature.setAttribute(fields.indexOf(name), value)
                 if not layer.addFeature(feature):
                     raise RuntimeError(f"could not restore {pid}")
                 continue
             if spatial and not layer.changeGeometry(fid, geometry):
                 raise RuntimeError(f"could not change the geometry of {pid}")
-            for name, value in attributes.items():
-                index = fields.indexOf(name)
-                if index >= 0 and not layer.changeAttributeValue(fid, index, value):
+            for name, value in _values_for(fields, attributes).items():
+                if not layer.changeAttributeValue(fid, fields.indexOf(name), value):
                     raise RuntimeError(f"could not change {name} on {pid}")
         for pid in delete_ids:
             fid = local_fids.get(pid)
@@ -223,6 +220,31 @@ def apply_portal_versions(
     except Exception:
         layer.rollBack()
         raise
+
+
+def _values_for(fields: Any, attributes: Mapping[str, Any]) -> dict[str, Any]:
+    """What to write to each column of the local layer for one adopted row.
+
+    Every user column the local layer has gets the portal's value, or NULL
+    where the portal has none (it sends no key for an empty field, and a
+    column empty on every row is in no row's keys). Those are the columns the
+    baseline hash covers, so leaving one alone would let a local value be
+    recorded as synced without ever being sent. That includes a column the
+    person added themselves: for the adopted row it is emptied.
+
+    The id and the portal's audit stamps are not user columns; they are
+    written only when the portal sent them.
+    """
+    out: dict[str, Any] = {}
+    for name in fields.names():
+        if name == "fid" or name == PORTAL_ID_PROPERTY:
+            continue
+        if name in INTERNAL_PROPERTIES:
+            if name in attributes:
+                out[name] = attributes[name]
+        else:
+            out[name] = attributes.get(name)
+    return out
 
 
 def _load_through_ogr(

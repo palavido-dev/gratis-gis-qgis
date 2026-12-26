@@ -18,6 +18,7 @@ from gratisgis_qgis.offline.adopt import (
 )
 from gratisgis_qgis.offline.clone import PORTAL_ID_PROPERTY
 from gratisgis_qgis.offline.sync_state import (
+    INTERNAL_PROPERTIES,
     BaselineEntry,
     LocalFeature,
     find_conflicts,
@@ -239,8 +240,6 @@ def test_fields_the_portal_sent_no_key_for_are_written_as_null() -> None:
     assert delete == set()
     assert write[0]["properties"]["x"] is None
     assert write[0]["properties"]["n"] == "theirs"
-    # Only the schema is filled in; nothing the portal never mentioned.
-    assert "local_only" not in write[0]["properties"]
 
 
 # ---- apply_portal_versions on a fake layer ------------------------------
@@ -249,6 +248,9 @@ def test_fields_the_portal_sent_no_key_for_are_written_as_null() -> None:
 class _Fields:
     def __init__(self, names: list[str]) -> None:
         self._names = names
+
+    def names(self) -> list[str]:
+        return list(self._names)
 
     def indexOf(self, name: str) -> int:
         return self._names.index(name) if name in self._names else -1
@@ -361,7 +363,9 @@ def test_a_value_typed_locally_into_a_field_the_portal_has_empty_is_cleared(
     adopt.apply_portal_versions(layer, _plan(), set())
     assert layer.rows[1]["x"] is None
     assert layer.rows[1]["n"] == "theirs"
-    assert layer.rows[1]["local_only"] == "keep me"
+    # A column no portal row carries is emptied too: it is covered by the
+    # baseline hash, so a surviving value would be recorded as synced unsent.
+    assert layer.rows[1]["local_only"] is None
     assert layer.geometry_changes == [1]
 
 
@@ -399,3 +403,23 @@ def test_use_theirs_is_refused_when_two_local_rows_share_the_id(world: World) ->
         )
     assert world.local == before_local
     assert world.baseline == before_baseline
+
+
+def test_a_column_empty_on_every_portal_row_comes_out_null_and_syncs_clean(
+    fake_qgis: None,
+) -> None:
+    layer = _Layer(["_portal_id", "n", "x", "mine_only", "_edited_at"], spatial=True)
+    layer.rows[1] = {
+        "_portal_id": A,
+        "n": "mine",
+        "x": "typed",
+        "mine_only": "typed",
+        "_edited_at": "t0",
+    }
+    adopt.apply_portal_versions(layer, _plan(), set())
+    row = layer.rows[1]
+    assert row["mine_only"] is None and row["x"] is None
+    assert row["_portal_id"] == A
+    # Hashing ignores internal columns, so what is left equals the portal's row.
+    user = {k: v for k, v in row.items() if k not in INTERNAL_PROPERTIES}
+    assert user == {"n": "theirs", "x": None, "mine_only": None}

@@ -565,8 +565,9 @@ class PushEditsDialog(QDialog):
         box.setInformativeText(
             f"{detail}\n\nThere is no way to merge the two automatically. "
             "Overwrite with mine replaces the portal's version. Use theirs "
-            "throws away your change to those features and keeps the "
-            "portal's. Skip for now sends everything else and leaves those "
+            "replaces everything in those features with the portal's "
+            "version, including any columns you added yourself, and throws "
+            "away your change. Skip for now sends everything else and leaves those "
             "features unsent; you will be asked about them again next time."
         )
         keep_mine = box.addButton("Overwrite with mine", QMessageBox.ButtonRole.DestructiveRole)
