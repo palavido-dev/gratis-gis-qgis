@@ -249,6 +249,11 @@ class _Fields:
     def __init__(self, names: list[str]) -> None:
         self._names = names
 
+    virtual: frozenset[str] = frozenset()
+
+    def fieldOrigin(self, index: int) -> str:
+        return "virtual" if self._names[index] in self.virtual else "provider"
+
     def names(self) -> list[str]:
         return list(self._names)
 
@@ -423,3 +428,27 @@ def test_a_column_empty_on_every_portal_row_comes_out_null_and_syncs_clean(
     # Hashing ignores internal columns, so what is left equals the portal's row.
     user = {k: v for k, v in row.items() if k not in INTERNAL_PROPERTIES}
     assert user == {"n": "theirs", "x": None, "mine_only": None}
+
+
+def test_virtual_and_joined_columns_are_not_written(
+    fake_qgis: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(adopt, "_provider_origin", lambda: "provider")
+    layer = _Layer(["_portal_id", "n", "x", "calc", "joined_v"], spatial=True)
+    layer._fields.virtual = frozenset({"calc", "joined_v"})
+    layer.rows[1] = {"_portal_id": A, "n": "mine", "x": "typed", "calc": 9, "joined_v": 1}
+    written: list[str] = []
+    original = layer.changeAttributeValue
+
+    def guarded(fid: int, index: int, value: Any) -> bool:
+        name = layer._fields._names[index]
+        written.append(name)
+        if name in layer._fields.virtual:
+            return False  # QGIS refuses these
+        return original(fid, index, value)
+
+    layer.changeAttributeValue = guarded  # type: ignore[method-assign]
+    adopt.apply_portal_versions(layer, _plan(), set())
+    assert layer.committed
+    assert "calc" not in written and "joined_v" not in written
+    assert layer.rows[1]["n"] == "theirs"

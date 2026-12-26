@@ -33,7 +33,7 @@ from .clone import (
     read_baseline,
     write_baseline,
 )
-from .reader import read_local_features
+from .reader import _provider_origin, read_local_features
 from .sync_state import INTERNAL_PROPERTIES, BaselineEntry, Conflict, LocalFeature
 
 _log = get_logger(__name__)
@@ -236,7 +236,20 @@ def _values_for(fields: Any, attributes: Mapping[str, Any]) -> dict[str, Any]:
     written only when the portal sent them.
     """
     out: dict[str, Any] = {}
-    for name in fields.names():
+    names = fields.names()
+    # Joined and virtual (expression) columns are listed too, and QGIS refuses
+    # to write to them, which would roll back every Use theirs on such a layer.
+    # Where QGIS cannot say which are stored in the file, all are kept.
+    stored: set[int] | None = None
+    provider = _provider_origin()
+    if provider is not None:
+        try:
+            stored = {i for i in range(len(names)) if fields.fieldOrigin(i) == provider}
+        except Exception:
+            stored = None
+    for index, name in enumerate(names):
+        if stored is not None and index not in stored:
+            continue
         if name == "fid" or name == PORTAL_ID_PROPERTY:
             continue
         if name in INTERNAL_PROPERTIES:
