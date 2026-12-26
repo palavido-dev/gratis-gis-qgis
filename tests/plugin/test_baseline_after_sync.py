@@ -11,15 +11,14 @@ never seen), and every feature that was not sent keeps its stored entry.
 from __future__ import annotations
 
 from types import ModuleType, SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
 from gratisgis_client.endpoints.features import UpdateResult
-from gratisgis_qgis.edit.sync import SyncOp
+from gratisgis_qgis.edit.sync import EditedFeature, SyncOp
 from gratisgis_qgis.offline.sync_state import (
     BaselineEntry,
-    EditedFeature,
     LocalFeature,
     find_conflicts,
 )
@@ -43,7 +42,7 @@ def _feat(gid: str | None, tag: str) -> LocalFeature:
     )
 
 
-def _op(kind: str, gid: str) -> SyncOp:
+def _op(kind: Literal["create", "update", "delete"], gid: str) -> SyncOp:
     return SyncOp(kind=kind, portal_id=gid, qgis_fid=1, geometry=None, properties={})
 
 
@@ -158,7 +157,7 @@ def test_an_update_reply_reports_its_stamp() -> None:
 
 @pytest.mark.parametrize("kind", ["create", "delete"])
 def test_creates_and_deletes_record_no_reply_stamp(
-    dialog_mod: ModuleType, kind: str  # noqa: F811
+    dialog_mod: ModuleType, kind: Literal["create", "delete"]  # noqa: F811
 ) -> None:
     from gratisgis_client.endpoints.features import AppendResult
 
