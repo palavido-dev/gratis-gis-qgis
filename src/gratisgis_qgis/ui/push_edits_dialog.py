@@ -79,6 +79,7 @@ from ..edit.sync import (
     summarize_plan,
 )
 from ..log import get_logger
+from ..offline.adopt import adopt_portal_versions, portal_features_by_id
 from ..offline.clone import (
     CLONE_SOURCE_TABLE,
     PORTAL_ID_PROPERTY,
@@ -146,6 +147,9 @@ class PushEditsDialog(QDialog):
         self._push_task = None
         #: feature id -> head _observation_id from the conflict check's download.
         self._base_heads: dict[str, str] = {}
+        # The portal's features and stamps from the conflict check, kept for "Use theirs".
+        self._portal_features: dict[str, dict[str, Any]] = {}
+        self._portal_stamps: dict[str, str | None] = {}
 
         self._layer_combo = QComboBox()
         self._populate_layer_combo()
@@ -374,8 +378,8 @@ class PushEditsDialog(QDialog):
                     QMessageBox.information(
                         self,
                         "Nothing left to send",
-                        "Every change you had was in conflict and you chose "
-                        "to keep the portal's version.",
+                        "Every change you had was in conflict and none "
+                        "of them was sent.",
                     )
                     ok_button.setEnabled(True)
                     self._layer_combo.setEnabled(True)
@@ -502,6 +506,8 @@ class PushEditsDialog(QDialog):
             )
             stamps = portal_edited_stamps(body)
             self._base_heads = portal_observation_ids(body)
+            self._portal_features = portal_features_by_id(body)
+            self._portal_stamps = stamps
         except Exception as e:
             _log.exception("conflict check failed")
             answer = QMessageBox.question(
@@ -530,13 +536,22 @@ class PushEditsDialog(QDialog):
 
         Returns the ops to send, or None to abandon the sync.
 
-        Two choices only, and no merge. Naming the rows and letting the
+        Three choices, and no merge. Naming the rows and letting the
         user pick a side keeps the dialog honest; a field-by-field
-        merge is not offered. Rows the user does not overwrite are
-        still protected: every write carries the version the conflict
-        check read, so a change that lands after it is refused by the
-        portal instead of replaced. That includes rows the user chose
-        to overwrite, which only replace the change they were shown.
+        merge is not offered.
+
+        - Overwrite with mine: the change is sent, replacing the
+          portal's. Only the change shown is replaced; every write
+          carries the version the conflict check read, so anything
+          newer is refused instead of replaced.
+        - Use theirs: the person's own edit is dropped, the portal's
+          version is written into the local file and recorded as the
+          baseline, so the row is settled and will not come up again.
+        - Skip for now: the rows are not sent and stay changed here,
+          so the next sync asks about them again.
+
+        Cancel is the default button, because "Use theirs" throws
+        away work.
         """
         detail = conflict_summary(conflicts)
 
@@ -548,12 +563,19 @@ class PushEditsDialog(QDialog):
             "else has changed on the portal since you cloned them."
         )
         box.setInformativeText(
-            f"{detail}\n\nSending yours will overwrite theirs. There is no "
-            "way to merge the two automatically."
+            f"{detail}\n\nThere is no way to merge the two automatically. "
+            "Overwrite with mine replaces the portal's version. Use theirs "
+            "throws away your change to those features and keeps the "
+            "portal's. Skip for now sends everything else and leaves those "
+            "features unsent; you will be asked about them again next time."
         )
         keep_mine = box.addButton("Overwrite with mine", QMessageBox.ButtonRole.DestructiveRole)
-        keep_theirs = box.addButton("Skip those, send the rest", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
+        use_theirs = box.addButton(
+            "Use theirs (discard my change)", QMessageBox.ButtonRole.DestructiveRole
+        )
+        skip = box.addButton("Skip for now, send the rest", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
         box.exec()
 
         clicked = box.clickedButton()
@@ -563,9 +585,34 @@ class PushEditsDialog(QDialog):
             # agreed to replace. Keep them: anything newer than that
             # still gets refused instead of silently overwritten.
             return ops
-        if clicked is keep_theirs:
+        if clicked is use_theirs:
+            if not self._adopt_theirs(conflicts):
+                return None
+            return ops_without_conflicts(ops, conflicts)
+        if clicked is skip:
             return ops_without_conflicts(ops, conflicts)
         return None
+
+    def _adopt_theirs(self, conflicts) -> bool:
+        """Write the portal's versions locally; False if that failed."""
+        layer = self._selected_layer()
+        gpkg_path = _gpkg_path_from_source(layer.source()) if layer else None
+        if layer is None or not gpkg_path:
+            return False
+        try:
+            adopt_portal_versions(
+                layer, gpkg_path, conflicts, self._portal_features, self._portal_stamps
+            )
+        except Exception as e:
+            _log.exception("could not take the portal's versions")
+            QMessageBox.critical(
+                self,
+                "Could not use the portal's versions",
+                "Your local file was not fully updated, so nothing was sent. "
+                f"Try again.\n\n{format_error(e)}",
+            )
+            return False
+        return True
 
     def _refresh_baseline(
         self,
@@ -1384,7 +1431,14 @@ def _apply_op(
             base_observation_id=(base_heads or {}).get(op.portal_id),
         )
         if written_stamps is not None:
-            written_stamps[op.portal_id] = getattr(result, "edited_at", None)
+            stamp = getattr(result, "edited_at", None)
+            written_stamps[op.portal_id] = stamp
+            if stamp is None:
+                _log.warning(
+                    "the portal's reply for %s carried no edit stamp, so conflict "
+                    "checks are off for it until it is downloaded again",
+                    op.portal_id,
+                )
         return None
     if op.kind == "delete":
         if op.portal_id is None:

@@ -325,6 +325,7 @@ class TestOverwriteKeepsTheVersion:
             def setWindowTitle(self, *_a: Any) -> None: ...
             def setText(self, *_a: Any) -> None: ...
             def setInformativeText(self, *_a: Any) -> None: ...
+            def setDefaultButton(self, *_a: Any) -> None: ...
             def exec(self) -> None: ...
 
             def addButton(self, label: Any, *_r: Any) -> object:
@@ -352,6 +353,60 @@ class TestOverwriteKeepsTheVersion:
         conflicts = [Conflict("a", 1, "update", "changed")]
         assert dlg._resolve_conflicts(ops, conflicts) == ops
         assert dlg._base_heads == {"a": "obs-a", "b": "obs-b"}
+
+    def test_use_theirs_adopts_then_drops_those_ops(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import Conflict
+
+        monkeypatch.setattr(
+            dialog_mod, "QMessageBox", self._fake_box("Use theirs (discard my change)")
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        taken: list[Any] = []
+        def _take(conflicts: Any) -> bool:
+            taken.append(conflicts)
+            return True
+
+        dlg._adopt_theirs = _take
+        ops = [SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={"k": 1})]
+        conflicts = [Conflict("a", 1, "update", "changed")]
+        assert dlg._resolve_conflicts(ops, conflicts) == []
+        assert taken == [conflicts]
+
+    def test_use_theirs_that_fails_abandons_the_sync(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import Conflict
+
+        monkeypatch.setattr(
+            dialog_mod, "QMessageBox", self._fake_box("Use theirs (discard my change)")
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+        dlg._adopt_theirs = lambda _c: False
+        ops = [SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={})]
+        assert dlg._resolve_conflicts(ops, [Conflict("a", 1, "update", "x")]) is None
+
+    def test_skip_writes_nothing_and_keeps_the_rest(
+        self, dialog_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from gratisgis_qgis.edit.sync import SyncOp
+        from gratisgis_qgis.offline.sync_state import Conflict
+
+        monkeypatch.setattr(
+            dialog_mod, "QMessageBox", self._fake_box("Skip for now, send the rest")
+        )
+        dlg = dialog_mod.PushEditsDialog.__new__(dialog_mod.PushEditsDialog)
+
+        def _boom(_c: Any) -> bool:
+            raise AssertionError("skip must not write anything")
+
+        dlg._adopt_theirs = _boom
+        keep = SyncOp(kind="update", qgis_fid=2, portal_id="b", properties={})
+        clash = SyncOp(kind="update", qgis_fid=1, portal_id="a", properties={})
+        assert dlg._resolve_conflicts([clash, keep], [Conflict("a", 1, "update", "x")]) == [keep]
 
 
 class TestWipeGuards:
