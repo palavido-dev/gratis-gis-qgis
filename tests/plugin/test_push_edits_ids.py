@@ -1013,13 +1013,30 @@ class TestPushLoopAndFinish:
 
 
 class _FakeRestoreLayer:
-    """Just enough of a clone layer to write ids into, all or nothing."""
+    """Just enough of a clone layer to write ids into, all or nothing.
 
-    def __init__(self, field_names: list[str], *, commit_ok: bool = True) -> None:
+    Changes sit in an edit buffer until commit, like QGIS: ``saved`` only
+    holds what was committed, and ``rollBack`` drops the buffer and leaves
+    edit mode.
+    """
+
+    def __init__(
+        self,
+        field_names: list[str],
+        *,
+        commit_ok: bool = True,
+        refuse_fid: int | None = None,
+        raise_on_fid: int | None = None,
+    ) -> None:
         self._fields = _FakeFields(field_names)
         self._commit_ok = commit_ok
+        self._refuse_fid = refuse_fid
+        self._raise_on_fid = raise_on_fid
         self.changed: list[tuple[int, int, str]] = []
+        self.saved: list[tuple[int, int, str]] = []
+        self.editing = False
         self.rolled_back = False
+        self.commit_calls = 0
 
     def source(self) -> str:  # QGIS API name
         return "/tmp/t.gpkg|layername=piers"
@@ -1028,13 +1045,23 @@ class _FakeRestoreLayer:
         return self._fields
 
     def startEditing(self) -> bool:  # QGIS API name
+        self.editing = True
         return True
 
     def changeAttributeValue(self, fid: int, idx: int, value: str) -> bool:  # QGIS API name
+        if fid == self._raise_on_fid:
+            raise RuntimeError("provider error")
+        if fid == self._refuse_fid:
+            return False
         self.changed.append((fid, idx, value))
         return True
 
     def commitChanges(self) -> bool:  # QGIS API name
+        self.commit_calls += 1
+        if self._commit_ok:
+            self.saved.extend(self.changed)
+            self.changed = []
+            self.editing = False
         return self._commit_ok
 
     def commitErrors(self) -> list[str]:  # QGIS API name
@@ -1042,6 +1069,8 @@ class _FakeRestoreLayer:
 
     def rollBack(self) -> bool:  # QGIS API name
         self.rolled_back = True
+        self.changed = []
+        self.editing = False
         return True
 
 
@@ -1092,7 +1121,7 @@ class TestRestoreBlankedIds:
     ) -> None:
         dlg, layer, shown = self._setup(dialog_mod, monkeypatch, restores={7: "gid-a"})
         assert dlg._offer_id_restores(layer) is True
-        assert layer.changed == [(7, 1, "gid-a")]
+        assert layer.saved == [(7, 1, "gid-a")]
         assert dlg.replanned == 1
         assert shown == ["Put the portal ids back?", "Ids restored"]
 
@@ -1137,3 +1166,38 @@ class TestRestoreBlankedIds:
         layer = _FakeRestoreLayer(["name"])
         assert dialog_mod._write_portal_ids(layer, {7: "gid-a"}) is False
         assert layer.changed == []
+
+    def test_a_row_that_cannot_be_changed_rolls_back_the_whole_write(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        layer = _FakeRestoreLayer([dialog_mod.PORTAL_ID_PROPERTY], refuse_fid=8)
+        ids = {7: "gid-a", 8: "gid-b", 9: "gid-c"}
+        assert dialog_mod._write_portal_ids(layer, ids) is False
+        assert layer.rolled_back is True
+        assert layer.commit_calls == 0
+        assert layer.saved == []
+        assert layer.editing is False
+
+    def test_an_error_partway_rolls_back_and_leaves_edit_mode(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        layer = _FakeRestoreLayer([dialog_mod.PORTAL_ID_PROPERTY], raise_on_fid=8)
+        ids = {7: "gid-a", 8: "gid-b", 9: "gid-c"}
+        assert dialog_mod._write_portal_ids(layer, ids) is False
+        assert layer.rolled_back is True
+        assert layer.commit_calls == 0
+        assert layer.saved == []
+        assert layer.editing is False
+
+    def test_all_ids_are_saved_together_when_every_row_changes(
+        self, dialog_mod: ModuleType
+    ) -> None:
+        layer = _FakeRestoreLayer([dialog_mod.PORTAL_ID_PROPERTY])
+        ids = {7: "gid-a", 8: "gid-b"}
+        assert dialog_mod._write_portal_ids(layer, ids) is True
+        assert [(fid, value) for fid, _idx, value in layer.saved] == [
+            (7, "gid-a"),
+            (8, "gid-b"),
+        ]
+        assert layer.rolled_back is False
+        assert layer.editing is False

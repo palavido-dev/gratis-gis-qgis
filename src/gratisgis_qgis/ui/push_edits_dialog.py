@@ -1419,9 +1419,11 @@ def _stamp_minted_ids(
 def _write_portal_ids(layer: QgsVectorLayer, ids: dict[int, str]) -> bool:
     """Write portal ids into the clone's id column, all or nothing.
 
-    Used to put blanked ids back. Returns False, with nothing changed,
-    if the column is missing or the write cannot be committed.
+    Used to put blanked ids back. Returns False, with nothing changed and
+    the layer out of edit mode, if the column is missing, any one id cannot
+    be set, an error is raised partway, or the write cannot be committed.
     """
+    editing = False
     try:
         index = layer.fields().indexOf(PORTAL_ID_PROPERTY)
         if index < 0:
@@ -1429,14 +1431,23 @@ def _write_portal_ids(layer: QgsVectorLayer, ids: dict[int, str]) -> bool:
             return False
         if not layer.startEditing():
             return False
+        editing = True
         for fid, portal_id in ids.items():
-            layer.changeAttributeValue(fid, index, portal_id)
+            if not layer.changeAttributeValue(fid, index, portal_id):
+                _log.warning("could not set the portal id on feature %s", fid)
+                layer.rollBack()
+                return False
         if not layer.commitChanges():
             _log.warning("could not commit restored ids: %s", layer.commitErrors())
             layer.rollBack()
             return False
     except Exception:
         _log.exception("could not restore portal ids")
+        if editing:
+            try:
+                layer.rollBack()
+            except Exception:
+                _log.exception("could not roll back the restored ids")
         return False
     return True
 
