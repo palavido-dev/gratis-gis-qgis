@@ -240,19 +240,43 @@ class TestBucketItemAfterSignOut:
         signed in and the refresh failed at the first portal call. The
         fix is to sign in again, and the row should say so.
         """
-        from gratisgis_client import AuthError
+        from gratisgis_client import SignInExpiredError
 
         store = FakeStore({"demo": profile_factory(authcfg_id="a")})
         node = items_mod.BucketItem(None, store, "demo", kind="mine")
 
         def dead(_profile: Any) -> list[Any]:
-            raise AuthError("Token refresh failed: HTTP 400", status=400)
+            raise SignInExpiredError("Token refresh failed: HTTP 400", status=400)
 
         monkeypatch.setattr(items_mod, "list_items", dead)
         monkeypatch.setattr(items_mod, "stored_session_state", lambda _p: "signed-in")
         [label] = _labels(node.createChildren())
         assert "Token refresh" not in label
         assert "Sign in again" in label
+
+    def test_a_network_or_server_failure_does_not_ask_for_a_new_sign_in(
+        self,
+        items_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        profile_factory: ProfileFactory,
+    ) -> None:
+        from gratisgis_client import AuthError
+
+        store = FakeStore({"demo": profile_factory(authcfg_id="a")})
+        node = items_mod.BucketItem(None, store, "demo", kind="mine")
+        monkeypatch.setattr(items_mod, "stored_session_state", lambda _p: "signed-in")
+        for exc in (
+            AuthError("Could not reach token endpoint at https://a: dns"),
+            AuthError("Token refresh failed: HTTP 503", status=503),
+        ):
+
+            def failing(_profile: Any, exc: Exception = exc) -> list[Any]:
+                raise exc
+
+            monkeypatch.setattr(items_mod, "list_items", failing)
+            [label] = _labels(node.createChildren())
+            assert "Sign in again" not in label
+            assert "Couldn't reach the portal" in label
 
     def test_a_portal_refusal_is_not_called_an_expired_sign_in(
         self,

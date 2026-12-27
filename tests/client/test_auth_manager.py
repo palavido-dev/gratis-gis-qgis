@@ -12,7 +12,7 @@ from gratisgis_client.auth.manager import AuthManager
 from gratisgis_client.auth.storage import InMemoryTokenStorage
 from gratisgis_client.auth.tokens import TokenSet
 from gratisgis_client.config import PortalConfig
-from gratisgis_client.errors import AuthError
+from gratisgis_client.errors import AuthError, SignInExpiredError
 from gratisgis_client.transport import TransportError, TransportRequest, TransportResponse
 from tests.client.transport_stub import FakeTransport, json_response
 
@@ -221,3 +221,75 @@ def test_discovery_document_is_cached() -> None:
     mgr.discover()
     mgr.discover()
     assert calls["discovery"] == 1
+
+
+def _refresh_with(status: int, body: object) -> AuthManager:
+    c = _config()
+    discovery = _discovery_doc(c)
+
+    def handler(request: TransportRequest) -> TransportResponse:
+        if request.url.endswith("/.well-known/openid-configuration"):
+            return json_response(discovery)
+        return json_response(body, status=status)
+
+    return AuthManager(
+        c,
+        storage=InMemoryTokenStorage(_stale_tokens()),
+        transport=FakeTransport(handler=handler),
+    )
+
+
+class TestWhichFailuresMeanSignInAgain:
+    """Only a sign-in that is certainly unusable says so; the rest may work on a retry."""
+
+    @pytest.mark.parametrize("status", [400, 401])
+    def test_invalid_grant_is_an_expired_sign_in(self, status: int) -> None:
+        mgr = _refresh_with(
+            status, {"error": "invalid_grant", "error_description": "Offline session not active"}
+        )
+        with pytest.raises(SignInExpiredError):
+            mgr.access_token()
+
+    def test_not_signed_in_and_a_stale_refresh_token_are_expired_sign_ins(self) -> None:
+        empty = AuthManager(_config(), storage=InMemoryTokenStorage(), transport=FakeTransport())
+        with pytest.raises(SignInExpiredError):
+            empty.access_token()
+        stale = AuthManager(
+            _config(),
+            storage=InMemoryTokenStorage(_expired_refresh_tokens()),
+            transport=FakeTransport(),
+        )
+        with pytest.raises(SignInExpiredError):
+            stale.access_token()
+
+    @pytest.mark.parametrize("status", [429, 500, 502, 503])
+    def test_a_server_error_is_not_an_expired_sign_in(self, status: int) -> None:
+        mgr = _refresh_with(status, {"error": "temporarily_unavailable"})
+        with pytest.raises(AuthError) as exc:
+            mgr.access_token()
+        assert not isinstance(exc.value, SignInExpiredError)
+
+    def test_a_400_that_is_not_invalid_grant_is_not_an_expired_sign_in(self) -> None:
+        mgr = _refresh_with(400, {"error": "invalid_client"})
+        with pytest.raises(AuthError) as exc:
+            mgr.access_token()
+        assert not isinstance(exc.value, SignInExpiredError)
+
+    def test_a_network_failure_is_not_an_expired_sign_in(self) -> None:
+        mgr = AuthManager(
+            _config(),
+            storage=InMemoryTokenStorage(_stale_tokens()),
+            transport=FakeTransport().add_exception(TransportError("dns failure")),
+        )
+        with pytest.raises(AuthError) as exc:
+            mgr.access_token()
+        assert not isinstance(exc.value, SignInExpiredError)
+
+    def test_the_reason_keycloak_gives_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        mgr = _refresh_with(
+            400, {"error": "invalid_grant", "error_description": "Offline session not active"}
+        )
+        with caplog.at_level("WARNING"), pytest.raises(AuthError):
+            mgr.access_token()
+        assert "invalid_grant" in caplog.text
+        assert "Offline session not active" in caplog.text

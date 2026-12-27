@@ -41,6 +41,7 @@ from gratisgis_client.errors import (
     GratisGISError,
     NotFoundError,
     PortalError,
+    SignInExpiredError,
     ValidationError,
 )
 from gratisgis_client.models.portal_info import PortalInfo
@@ -55,6 +56,7 @@ __all__ = [
     "PortalDiscoveryError",
     "PortalError",
     "PortalInfo",
+    "SignInExpiredError",
     "ValidationError",
     "discover",
     "portal_config_from_discovery",
