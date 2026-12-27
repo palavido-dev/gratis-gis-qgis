@@ -30,7 +30,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from gratisgis_client import AuthError, PortalError
+from gratisgis_client import AuthError, PortalError, SignInExpiredError
 
 from .log import get_logger
 
@@ -207,10 +207,16 @@ def format_error(exc: BaseException) -> str:
 
         reason = extract_message(exc.body) or "You do not have access to this."
         return f"The portal refused this: {reason.rstrip('.')}. Signing in again will not change that."
+    if isinstance(exc, SignInExpiredError):
+        return "Your sign-in has expired. Sign in again from GratisGIS > Connections."
     if isinstance(exc, AuthError):
+        # The stored sign-in was not shown to be bad: the portal or the sign-in
+        # service could not be reached, or answered with an error. Signing in
+        # again would not help; trying again may.
+        _log.warning("Could not check the sign-in: %s", exc)
         return (
-            "Your session has expired or you lack access. "
-            "Sign in again from GratisGIS > Connections."
+            "Couldn't reach the portal to check your sign-in. "
+            "Check your connection and try again."
         )
     if isinstance(exc, PortalError):
         message = str(exc) or "Portal request failed"

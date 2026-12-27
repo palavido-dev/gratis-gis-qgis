@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 from gratisgis_client.auth.pkce import PKCEFlow
 from gratisgis_client.auth.storage import InMemoryTokenStorage, TokenStorage
 from gratisgis_client.auth.tokens import TokenSet
-from gratisgis_client.errors import AuthError
+from gratisgis_client.errors import AuthError, SignInExpiredError
 from gratisgis_client.transport import (
     Transport,
     TransportError,
@@ -206,7 +206,7 @@ class AuthManager:
         """
         self._load_persisted()
         if self._tokens is None:
-            raise AuthError("Not signed in")
+            raise SignInExpiredError("Not signed in")
 
         if not self._tokens.access_is_stale():
             return self._tokens.access_token
@@ -232,7 +232,7 @@ class AuthManager:
         """
         self._load_persisted()
         if self._tokens is None:
-            raise AuthError("Not signed in")
+            raise SignInExpiredError("Not signed in")
         with self._refresh_lock:
             self._refresh_locked()
             if self._tokens is None:  # _refresh_locked always sets it
@@ -243,9 +243,9 @@ class AuthManager:
         if self._tokens is None:
             # Both callers check before taking the lock; reaching here
             # without tokens means sign-out raced the refresh.
-            raise AuthError("Not signed in")
+            raise SignInExpiredError("Not signed in")
         if self._tokens.refresh_is_stale():
-            raise AuthError("Refresh token expired; interactive sign-in required")
+            raise SignInExpiredError("Refresh token expired; interactive sign-in required")
 
         discovery = self.discover()
         token_endpoint = str(discovery["token_endpoint"])
@@ -258,13 +258,25 @@ class AuthManager:
             },
         )
         if r.status != 200:
-            # 400 from Keycloak typically means refresh token revoked or
-            # expired. Either way the user needs to sign in again.
-            raise AuthError(
-                f"Token refresh failed: HTTP {r.status}",
-                status=r.status,
-                body=_safe_json(r),
+            body = _safe_json(r)
+            error, description = _oauth_error(body)
+            # The reason Keycloak gives ("Offline session not active",
+            # "Stale token", ...) is the only way to tell afterwards why a
+            # sign-in went stale, so it always goes to the log.
+            _log.warning(
+                "Token refresh failed: HTTP %s error=%r description=%r",
+                r.status,
+                error,
+                description,
             )
+            message = f"Token refresh failed: HTTP {r.status}"
+            if r.status in (400, 401) and error == "invalid_grant":
+                # An expired, revoked or ended session: only signing in
+                # again helps.
+                raise SignInExpiredError(message, status=r.status, body=body)
+            # Anything else (a 5xx while Keycloak restarts, 429, an odd
+            # answer) leaves the stored tokens good; a retry may work.
+            raise AuthError(message, status=r.status, body=body)
         try:
             new_tokens = TokenSet.from_token_response(_token_body(r))
         except ValueError as exc:
@@ -333,6 +345,18 @@ class AuthManager:
             return self._transport.send(request)
         except TransportError as exc:
             raise AuthError(f"Could not reach token endpoint at {url}: {exc}") from exc
+
+
+def _oauth_error(body: object) -> tuple[str | None, str | None]:
+    """The ``error`` and ``error_description`` of an OAuth error body, if present."""
+    if not isinstance(body, dict):
+        return None, None
+    error = body.get("error")
+    description = body.get("error_description")
+    return (
+        error if isinstance(error, str) else None,
+        description if isinstance(description, str) else None,
+    )
 
 
 def _safe_json(response: TransportResponse) -> object:
