@@ -132,14 +132,28 @@ _NO_PUSHABLE_LAYERS = (
 )
 
 
+def _set_sync_enabled(dialog: Any, enabled: bool) -> None:
+    """Grey the Sync button while no layer is chosen."""
+    buttons = getattr(dialog, "_buttons", None)
+    if buttons is not None:
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(enabled)
+
+
 class PushEditsDialog(QDialog):
     """Modal driving the push-edits flow."""
 
-    def __init__(self, iface: QgisInterface, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        iface: QgisInterface,
+        parent: QWidget | None = None,
+        preselect_layer_id: str | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Sync layer with GratisGIS")
         self.setMinimumWidth(560)
         self._iface = iface
+        #: The layer that was right-clicked, opened first in the Layer list.
+        self._preselect_layer_id = preselect_layer_id
         self._store = ConnectionStore()
         self._plan: SyncPlan | None = None
         self._target_item_id: str | None = None
@@ -193,15 +207,33 @@ class PushEditsDialog(QDialog):
         # QgsMapLayer.VectorLayer as int) and QGIS 4 (where it
         # returns Qgis.LayerType.Vector).
         project = QgsProject.instance()
+        chosen: int | None = None
         for layer_id, layer in project.mapLayers().items():
             if not isinstance(layer, QgsVectorLayer):
                 continue
             if _resolve_push_target(layer) is None:
                 continue
             self._layer_combo.addItem(layer.name(), userData=layer_id)
+            if layer_id == getattr(self, "_preselect_layer_id", None):
+                chosen = self._layer_combo.count() - 1
         if self._layer_combo.count() == 0:
             self._layer_combo.addItem("(no editable portal layers in project)", None)
             self._layer_combo.setEnabled(False)
+        elif chosen is not None:
+            self._layer_combo.setCurrentIndex(chosen)
+        elif getattr(self, "_preselect_layer_id", None) is not None:
+            # A layer was right-clicked but it cannot be synced (a shapefile, a
+            # layer from elsewhere). Opening quietly on another layer would let
+            # someone press Sync on a layer they did not mean, so select nothing
+            # and say why.
+            clicked = project.mapLayers().get(self._preselect_layer_id)
+            name = clicked.name() if clicked is not None else "That layer"
+            self._unsyncable_note = (
+                f"{name} isn't a GratisGIS layer or an offline copy, so it can't "
+                "be synced. Pick a layer from the list."
+            )
+            self._layer_combo.insertItem(0, "(pick a layer to sync)", None)
+            self._layer_combo.setCurrentIndex(0)
 
     def _populate_connection_combo(self) -> None:
         for name in self._store.list_names():
@@ -222,9 +254,12 @@ class PushEditsDialog(QDialog):
         self._summary_label.setText("")
 
         layer = self._selected_layer()
+        _set_sync_enabled(self, layer is not None)
         if layer is None:
             if not self._layer_combo.isEnabled():
                 self._summary_label.setText(_NO_PUSHABLE_LAYERS)
+            else:
+                self._summary_label.setText(getattr(self, "_unsyncable_note", ""))
             return
         ref = _resolve_push_target(layer)
         if ref is None:
