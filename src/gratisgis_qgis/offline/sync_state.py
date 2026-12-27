@@ -326,6 +326,60 @@ def plan_local_changes(
     return changes
 
 
+def find_restorable_ids(
+    live: Iterable[LocalFeature],
+    baseline: Mapping[str, BaselineEntry],
+) -> dict[int, str]:
+    """Pair rows whose portal id was blanked with the id they lost.
+
+    A blanked ``_portal_id`` (field calculator, Refactor fields, a
+    pasted feature) makes :func:`plan_local_changes` see a brand-new
+    row and, for the id that row used to carry, a delete. Sending that
+    pair deletes the portal feature and recreates it, losing its id,
+    photos and related records, and it is easy to miss in the change
+    list. This finds the rows worth offering back their old id, so the
+    caller can ask before anything is planned.
+
+    A row is paired with a baseline id only when all of these hold:
+
+      - the row has no id at all;
+      - the baseline id has no live row, so it would be planned as a
+        delete;
+      - their geometry hashes are equal, and not the empty hash a row
+        without geometry has, since every such row would match;
+      - the match is one to one: exactly one blank row and exactly one
+        missing id share that geometry. Two identical shapes cannot be
+        told apart, and guessing would attach one feature's id, photos
+        and records to the other. Those stay a create and a delete.
+
+    Attributes are not compared. A row that was blanked AND edited is
+    still the same feature, and once its id is back it plans as an
+    update.
+
+    Returns ``{qgis_fid: portal_id}``; empty when there is nothing to
+    offer.
+    """
+    rows = list(live)
+    present = {row.global_id for row in rows if row.global_id}
+
+    missing_by_geom: dict[str, list[str]] = {}
+    for portal_id, entry in baseline.items():
+        if portal_id not in present and entry.geom_hash:
+            missing_by_geom.setdefault(entry.geom_hash, []).append(portal_id)
+
+    blank_by_geom: dict[str, list[int]] = {}
+    for row in rows:
+        if not row.global_id and row.qgis_fid is not None and row.geom_hash:
+            blank_by_geom.setdefault(row.geom_hash, []).append(row.qgis_fid)
+
+    restores: dict[int, str] = {}
+    for geom_hash, fids in blank_by_geom.items():
+        ids = missing_by_geom.get(geom_hash, [])
+        if len(fids) == 1 and len(ids) == 1:
+            restores[fids[0]] = ids[0]
+    return restores
+
+
 def _user_properties(properties: Mapping[str, Any] | None) -> dict[str, Any]:
     """Strip the columns that are ours, not the user's.
 

@@ -7,6 +7,18 @@ and the project tracks [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 for the client library; the QGIS plugin uses its own version line in
 `metadata.txt` so that QGIS Plugin Repository semantics are honored.
 
+## [Unreleased]
+
+### Added
+
+- **Sync offers to put back a portal id that was cleared.** Blanking a
+  row's `_portal_id` (the field calculator, Refactor fields, a paste)
+  made Sync delete the portal feature and create it again, losing its
+  id, photos and related records. When a row with no id has exactly the
+  same shape as a feature the sync would delete, Sync now asks before
+  sending, and puts the original id back if you say yes. It only offers
+  when the match is one to one; two identical shapes are never guessed.
+
 ## [1.0.8] - 2026-12-22
 
 ### Fixed
