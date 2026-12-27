@@ -38,6 +38,7 @@ against a value recorded in the same representation.
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import uuid
@@ -169,6 +170,45 @@ def _jsonable(value: Any) -> Any:
     # as None keeps it equal to a genuine null read back from sqlite.
     text = str(value)
     return None if text == "NULL" else text
+
+
+def temporal_iso(value: Any) -> tuple[bool, str | None]:
+    """ISO 8601 text for a date, time or datetime, Qt or Python.
+
+    Returns ``(True, text)`` for a temporal value (``text`` is None for
+    an invalid/null Qt date) and ``(False, None)`` for anything else.
+    Qt types are recognised by their ``toPy*`` methods rather than by
+    importing Qt, so this module stays importable without QGIS.
+    """
+    for method in ("toPyDateTime", "toPyDate", "toPyTime"):
+        convert = getattr(value, method, None)
+        if callable(convert):
+            is_valid = getattr(value, "isValid", None)
+            if callable(is_valid) and not is_valid():
+                return True, None
+            return True, convert().isoformat()
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return True, value.isoformat()
+    return False, None
+
+
+def sendable_value(value: Any) -> Any:
+    """Coerce a QGIS attribute value into what the portal API accepts.
+
+    Unlike ``_jsonable`` (which only has to be stable, for hashing),
+    this has to be readable by the portal: a QDateTime must go out as
+    ISO 8601, not as its Python repr. ``_jsonable`` is left as it is so
+    the attribute hashes stored in existing clones' baselines still
+    match after an upgrade.
+    """
+    is_temporal, text = temporal_iso(value)
+    if is_temporal:
+        return text
+    if isinstance(value, (list, tuple)):
+        return [sendable_value(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): sendable_value(v) for k, v in sorted(value.items())}
+    return _jsonable(value)
 
 
 # -----------------------------------------------------------
@@ -387,7 +427,7 @@ def _user_properties(properties: Mapping[str, Any] | None) -> dict[str, Any]:
     attribute named after a local bookkeeping column.
     """
     return {
-        key: _jsonable(value)
+        key: sendable_value(value)
         for key, value in (properties or {}).items()
         if key not in INTERNAL_PROPERTIES and key not in NEVER_SENT_PROPERTIES
     }

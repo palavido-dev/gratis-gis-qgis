@@ -103,6 +103,7 @@ from ..offline.sync_state import (
     find_conflicts,
     find_restorable_ids,
     plan_local_changes,
+    temporal_iso,
 )
 from ..portal import can_edit_item, get_client
 from ..settings import ConnectionStore
@@ -1379,6 +1380,11 @@ def _coerce_attr_value(value):
     # the time, but NULL and Date objects need a normalization pass.
     if value is None:
         return None
+    # Dates and times go out as ISO 8601; sent as-is, a QDateTime was
+    # serialised as its repr and the portal rejected the write.
+    is_temporal, text = temporal_iso(value)
+    if is_temporal:
+        return text
     # QVariant NULL stringifies as 'NULL' but the safer check is
     # the absence of a meaningful __bool__ on the typed value.
     s = str(value)

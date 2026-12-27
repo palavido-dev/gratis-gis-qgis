@@ -31,6 +31,17 @@ for the client library; the QGIS plugin uses its own version line in
   columns alone. It refuses when two local rows share a conflicting portal
   id, and the next sync shows no conflict for it.
 
+### Fixed
+
+- **Edits to rows with a date could not be synced.** A filled date or
+  time field (QDateTime, QDate, QTime) was sent as its Python repr,
+  "PyQt6.QtCore.QDateTime(2026, 12, 6, ...)", and the portal refused the
+  whole update with HTTP 400. Because an update sends every attribute,
+  this blocked any edit to such a row, even one that only changed a text
+  field. Dates and times now go out as ISO 8601, and an empty Qt date as
+  null. The attribute hash used to spot local edits is unchanged, so
+  existing clones don't read every dated row as edited after the update.
+
 ## [1.0.8] - 2026-12-22
 
 ### Fixed
