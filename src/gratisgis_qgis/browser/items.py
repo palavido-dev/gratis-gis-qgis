@@ -39,6 +39,7 @@ from qgis.core import (  # type: ignore[import-not-found]
     QgsMimeDataUtils,
 )
 
+from gratisgis_client import AuthError
 from gratisgis_client.models.item import ItemSummary
 
 from ..auth_bridge import stored_session_state
@@ -478,6 +479,23 @@ class BucketItem(QgsDataCollectionItem):
 
         try:
             items = list_items(profile)
+        except AuthError as e:
+            if e.status == 403 and str(e).startswith("Portal "):
+                # The portal answered and said no: signing in again would
+                # not change that, so show its refusal as it is.
+                _log.warning("BucketItem.createChildren refused: %s", e)
+                return [_MessageItem(self, f"Failed to load: {e}")]
+            # The stored sign-in is no longer good (a revoked or expired
+            # refresh token comes back as "Token refresh failed: HTTP 400").
+            # That is a state the user fixes by signing in, not a failure.
+            _log.warning("BucketItem.createChildren sign-in expired: %s", e)
+            return [
+                _MessageItem(
+                    self,
+                    "Your sign-in has expired. Sign in again from "
+                    "Manage GratisGIS connections.",
+                )
+            ]
         except Exception as e:  # pragma: no cover - defensive
             _log.exception("BucketItem.createChildren list failed")
             return [_MessageItem(self, f"Failed to load: {e}")]

@@ -228,6 +228,51 @@ class TestBucketItemAfterSignOut:
         assert "Failed" not in label
         assert label == "Not signed in."
 
+    def test_a_dead_refresh_token_reads_as_sign_in_again(
+        self,
+        items_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        profile_factory: ProfileFactory,
+    ) -> None:
+        """Shae saw "Token refresh failed: HTTP 400" on every folder.
+
+        The stored sign-in had gone stale, so the profile still looked
+        signed in and the refresh failed at the first portal call. The
+        fix is to sign in again, and the row should say so.
+        """
+        from gratisgis_client import AuthError
+
+        store = FakeStore({"demo": profile_factory(authcfg_id="a")})
+        node = items_mod.BucketItem(None, store, "demo", kind="mine")
+
+        def dead(_profile: Any) -> list[Any]:
+            raise AuthError("Token refresh failed: HTTP 400", status=400)
+
+        monkeypatch.setattr(items_mod, "list_items", dead)
+        monkeypatch.setattr(items_mod, "stored_session_state", lambda _p: "signed-in")
+        [label] = _labels(node.createChildren())
+        assert "Token refresh" not in label
+        assert "Sign in again" in label
+
+    def test_a_portal_refusal_is_not_called_an_expired_sign_in(
+        self,
+        items_mod: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        profile_factory: ProfileFactory,
+    ) -> None:
+        from gratisgis_client import AuthError
+
+        store = FakeStore({"demo": profile_factory(authcfg_id="a")})
+        node = items_mod.BucketItem(None, store, "demo", kind="mine")
+
+        def refused(_profile: Any) -> list[Any]:
+            raise AuthError("Portal GET /items failed: HTTP 403", status=403)
+
+        monkeypatch.setattr(items_mod, "list_items", refused)
+        monkeypatch.setattr(items_mod, "stored_session_state", lambda _p: "signed-in")
+        [label] = _labels(node.createChildren())
+        assert label.startswith("Failed to load")
+
     def test_a_deleted_connection_does_not_query_either(
         self,
         items_mod: ModuleType,
