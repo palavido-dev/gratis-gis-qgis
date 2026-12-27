@@ -135,11 +135,18 @@ _NO_PUSHABLE_LAYERS = (
 class PushEditsDialog(QDialog):
     """Modal driving the push-edits flow."""
 
-    def __init__(self, iface: QgisInterface, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        iface: QgisInterface,
+        parent: QWidget | None = None,
+        preselect_layer_id: str | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Sync layer with GratisGIS")
         self.setMinimumWidth(560)
         self._iface = iface
+        #: The layer that was right-clicked, opened first in the Layer list.
+        self._preselect_layer_id = preselect_layer_id
         self._store = ConnectionStore()
         self._plan: SyncPlan | None = None
         self._target_item_id: str | None = None
@@ -193,15 +200,20 @@ class PushEditsDialog(QDialog):
         # QgsMapLayer.VectorLayer as int) and QGIS 4 (where it
         # returns Qgis.LayerType.Vector).
         project = QgsProject.instance()
+        chosen: int | None = None
         for layer_id, layer in project.mapLayers().items():
             if not isinstance(layer, QgsVectorLayer):
                 continue
             if _resolve_push_target(layer) is None:
                 continue
             self._layer_combo.addItem(layer.name(), userData=layer_id)
+            if layer_id == getattr(self, "_preselect_layer_id", None):
+                chosen = self._layer_combo.count() - 1
         if self._layer_combo.count() == 0:
             self._layer_combo.addItem("(no editable portal layers in project)", None)
             self._layer_combo.setEnabled(False)
+        elif chosen is not None:
+            self._layer_combo.setCurrentIndex(chosen)
 
     def _populate_connection_combo(self) -> None:
         for name in self._store.list_names():

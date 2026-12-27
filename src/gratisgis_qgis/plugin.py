@@ -375,7 +375,23 @@ class GratisGISPlugin(QObject):
         """Open the Push-edits dialog (Phase 4)."""
         from .ui.push_edits_dialog import PushEditsDialog
 
-        dlg = PushEditsDialog(self._iface, self._iface.mainWindow())
+        # Right-clicking a layer makes it current, so the current layer is the
+        # clicked one; the dialog opens on it when it can be synced. Without
+        # this a cloned layer opened with the live portal layer selected and
+        # said "Nothing to push" until the list was switched.
+        layer_id: str | None = None
+        try:
+            view = self._iface.layerTreeView()
+            current = view.currentLayer() if view is not None else None
+            if current is not None:
+                layer_id = current.id()
+        except Exception:  # pragma: no cover - defensive
+            _log.debug("no current layer for sync", exc_info=True)
+        dlg = PushEditsDialog(
+            self._iface,
+            self._iface.mainWindow(),
+            preselect_layer_id=layer_id,
+        )
         dlg.exec()
 
     def _on_clone_offline(self) -> None:
