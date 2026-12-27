@@ -9,6 +9,8 @@ for the client library; the QGIS plugin uses its own version line in
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
 ### Added
 
 - **Sync offers to put back a portal id that was cleared.** Blanking a
