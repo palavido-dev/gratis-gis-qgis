@@ -18,6 +18,18 @@ for the client library; the QGIS plugin uses its own version line in
   same shape as a feature the sync would delete, Sync now asks before
   sending, and puts the original id back if you say yes. It only offers
   when the match is one to one; two identical shapes are never guessed.
+- **Sync records what it sent, so a peer's edit is no longer hidden.**
+  After a sync the baseline is built from the rows that were sent and the
+  stamp in each write's own reply, not from a fresh download. A teammate's
+  edit that landed between your write and the old download used to be
+  recorded as already known and never flagged; now it shows up as a
+  conflict on the next sync.
+- **A conflict can be settled with "Use theirs".** The conflict dialog now
+  offers Overwrite with mine, Use theirs (discard my change) and Skip for
+  now, send the rest. Use theirs replaces the whole row with the portal's
+  version, including columns you added, and leaves virtual and joined
+  columns alone. It refuses when two local rows share a conflicting portal
+  id, and the next sync shows no conflict for it.
 
 ## [1.0.8] - 2026-12-22
 
