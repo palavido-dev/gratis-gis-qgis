@@ -187,6 +187,9 @@ class _FakeCombo:
     def setCurrentIndex(self, index: int) -> None:  # Qt API name
         self.current = index
 
+    def insertItem(self, index: int, text: str, userData: Any = None) -> None:  # Qt API name
+        self.items.insert(index, (text, userData))
+
     def addItem(self, text: str, userData: Any = None) -> None:  # QGIS API name
         self.items.append((text, userData))
 
@@ -384,17 +387,36 @@ class TestPushDialogLayerList:
         assert combo.items == [("Live", "A"), ("Other", "B")]
         assert combo.current == 1
 
-    def test_opens_on_the_first_layer_when_the_clicked_one_cannot_sync(
+    def test_selects_nothing_and_says_why_when_the_clicked_layer_cannot_sync(
+        self, push_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        live = _FakeVectorLayer("Live", oapif_uri(_PORTAL, "item-1__lookup"))
+        shapefile = _FakeVectorLayer("Roads", "/home/matt/roads.shp")
+        monkeypatch.setattr(push_mod, "QgsVectorLayer", _FakeVectorLayer)
+        monkeypatch.setattr(
+            push_mod, "QgsProject", _fake_project({"A": live, "S": shapefile})
+        )
+        combo = _FakeCombo()
+        dialog = SimpleNamespace(_layer_combo=combo, _preselect_layer_id="S")
+        push_mod.PushEditsDialog._populate_layer_combo(dialog)
+        # A first entry with no layer, selected; the real layer is still listed.
+        assert combo.items == [("(pick a layer to sync)", None), ("Live", "A")]
+        assert combo.current == 0
+        assert combo.enabled
+        assert "Roads" in dialog._unsyncable_note
+        assert "can't be synced" in dialog._unsyncable_note
+
+    def test_no_note_when_no_layer_was_clicked(
         self, push_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         live = _FakeVectorLayer("Live", oapif_uri(_PORTAL, "item-1__lookup"))
         monkeypatch.setattr(push_mod, "QgsVectorLayer", _FakeVectorLayer)
         monkeypatch.setattr(push_mod, "QgsProject", _fake_project({"A": live}))
         combo = _FakeCombo()
-        push_mod.PushEditsDialog._populate_layer_combo(
-            SimpleNamespace(_layer_combo=combo, _preselect_layer_id="not-a-layer")
-        )
-        assert combo.current == 0
+        dialog = SimpleNamespace(_layer_combo=combo)
+        push_mod.PushEditsDialog._populate_layer_combo(dialog)
+        assert combo.items == [("Live", "A")]
+        assert not hasattr(dialog, "_unsyncable_note")
 
     def test_lists_an_offline_clone(
         self,
