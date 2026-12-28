@@ -30,21 +30,64 @@ from gratisgis_qgis.offline.sync_state import (
 from tests.plugin.conftest import install_qgis_stub
 
 UTC = datetime.timezone.utc
+PDT = datetime.timezone(datetime.timedelta(hours=-7))
 WHEN = datetime.datetime(2026, 12, 6, 6, 42, 12, 51000, tzinfo=UTC)
 
 
-class FakeQDateTime:
-    """Stands in for PyQt's QDateTime: has toPyDateTime and isValid."""
+class FakeQt:
+    """The two Qt enums the conversion uses."""
 
-    def __init__(self, value: datetime.datetime | None) -> None:
+    class DateFormat:
+        ISODateWithMs = "ISODateWithMs"
+
+    class TimeSpec:
+        LocalTime = 0
+        UTC = 1
+        OffsetFromUTC = 2
+
+
+class FakeQDateTime:
+    """Stands in for PyQt's QDateTime, including its pitfalls.
+
+    Like real PyQt, ``toPyDateTime()`` drops the zone, and
+    ``toString(ISODateWithMs)`` writes local time with no offset. The
+    stored value is an aware datetime; ``spec`` says how Qt holds it.
+    """
+
+    def __init__(self, value: datetime.datetime | None, spec: int = FakeQt.TimeSpec.UTC) -> None:
         self._value = value
+        self._spec = spec
 
     def isValid(self) -> bool:
         return self._value is not None
 
+    def timeSpec(self) -> int:
+        return self._spec
+
+    def offsetFromUtc(self) -> int:
+        assert self._value is not None
+        offset = self._value.utcoffset()
+        assert offset is not None
+        return int(offset.total_seconds())
+
+    def toOffsetFromUtc(self, seconds: int) -> FakeQDateTime:
+        assert self._value is not None
+        zone = datetime.timezone(datetime.timedelta(seconds=seconds))
+        return FakeQDateTime(self._value.astimezone(zone), FakeQt.TimeSpec.OffsetFromUTC)
+
     def toPyDateTime(self) -> datetime.datetime:
         assert self._value is not None
-        return self._value
+        return self._value.replace(tzinfo=None)
+
+    def toString(self, fmt: str) -> str:
+        assert fmt == FakeQt.DateFormat.ISODateWithMs
+        assert self._value is not None
+        text = self._value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{self._value.microsecond // 1000:03d}"
+        if self._spec == FakeQt.TimeSpec.LocalTime:
+            return text
+        if self._spec == FakeQt.TimeSpec.UTC:
+            return text + "Z"
+        return text + self._value.strftime("%z")[:3] + ":" + self._value.strftime("%z")[3:]
 
     def __repr__(self) -> str:
         return "PyQt6.QtCore.QDateTime(2026, 12, 6, 6, 42, 12, 51, PyQt6.QtCore.Qt.TimeSpec(1))"
@@ -66,12 +109,30 @@ class FakeQTime:
         return datetime.time(6, 42, 12)
 
 
+@pytest.fixture(autouse=True)
+def qt_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_qgis_stub(monkeypatch, {"qgis.PyQt.QtCore": {"Qt": FakeQt}})
+
+
 class TestSentValues:
     def test_qdatetime_goes_out_as_iso_not_repr(self) -> None:
         sent = _user_properties({"submitted_at": FakeQDateTime(WHEN), "note": "nah"})
-        assert sent["submitted_at"] == "2026-12-06T06:42:12.051000+00:00"
+        assert sent["submitted_at"] == "2026-12-06T06:42:12.051Z"
         assert "QDateTime" not in json.dumps(sent)
         assert sent["note"] == "nah"
+
+    def test_utc_keeps_its_zone(self) -> None:
+        assert sendable_value(FakeQDateTime(WHEN, FakeQt.TimeSpec.UTC)) == "2026-12-06T06:42:12.051Z"
+
+    def test_offset_keeps_its_offset(self) -> None:
+        value = FakeQDateTime(WHEN.astimezone(PDT), FakeQt.TimeSpec.OffsetFromUTC)
+        assert sendable_value(value) == "2026-12-05T23:42:12.051-07:00"
+
+    def test_local_time_gets_an_explicit_offset(self) -> None:
+        # Qt writes local time with no offset; the plugin must add one.
+        value = FakeQDateTime(WHEN.astimezone(PDT), FakeQt.TimeSpec.LocalTime)
+        assert value.toString(FakeQt.DateFormat.ISODateWithMs) == "2026-12-05T23:42:12.051"
+        assert sendable_value(value) == "2026-12-05T23:42:12.051-07:00"
 
     def test_qdate_and_qtime(self) -> None:
         assert sendable_value(FakeQDate()) == "2026-12-06"
@@ -83,6 +144,12 @@ class TestSentValues:
     def test_python_dates_too(self) -> None:
         assert sendable_value(WHEN) == WHEN.isoformat()
         assert sendable_value(datetime.date(2026, 1, 2)) == "2026-01-02"
+
+    def test_python_datetime_without_zone_is_read_as_local(self) -> None:
+        naive = datetime.datetime(2026, 12, 6, 6, 42, 12)
+        sent = sendable_value(naive)
+        assert sent == naive.astimezone().isoformat()
+        assert datetime.datetime.fromisoformat(sent).tzinfo is not None
 
     def test_other_values_unchanged(self) -> None:
         assert sendable_value(3) == 3
@@ -117,7 +184,7 @@ def dialog_mod(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
                 "QgsVectorLayer": type("QgsVectorLayer", (), {}),
             },
             "qgis.PyQt.QtCore": {
-                "Qt": type("Qt", (), {}),
+                "Qt": FakeQt,
                 "QSettings": type("QSettings", (), {}),
             },
             "qgis.PyQt.QtWidgets": {name: type(name, (), {}) for name in widgets},
@@ -130,7 +197,7 @@ def dialog_mod(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 class TestEditBufferPath:
     def test_coerce_attr_value_converts_dates(self, dialog_mod: ModuleType) -> None:
-        assert dialog_mod._coerce_attr_value(FakeQDateTime(WHEN)) == WHEN.isoformat()
+        assert dialog_mod._coerce_attr_value(FakeQDateTime(WHEN)) == "2026-12-06T06:42:12.051Z"
         assert dialog_mod._coerce_attr_value(FakeQDateTime(None)) is None
         assert dialog_mod._coerce_attr_value(5) == 5
         assert dialog_mod._coerce_attr_value(None) is None

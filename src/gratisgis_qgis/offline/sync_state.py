@@ -172,6 +172,30 @@ def _jsonable(value: Any) -> Any:
     return None if text == "NULL" else text
 
 
+def _qt_iso_enums() -> tuple[Any, Any]:
+    """Qt's ISODateWithMs format and LocalTime spec, imported on use.
+
+    Kept out of module import so this module stays importable without
+    QGIS; only a QDateTime (which means Qt is loaded) reaches this.
+    """
+    from qgis.PyQt.QtCore import Qt  # type: ignore[import-not-found]
+
+    return Qt.DateFormat.ISODateWithMs, Qt.TimeSpec.LocalTime
+
+
+def _qdatetime_iso(value: Any) -> str:
+    """ISO 8601 text for a QDateTime, keeping its time zone.
+
+    ``toPyDateTime()`` drops the zone, so the text is built with Qt.
+    A local-time value is first given its explicit UTC offset, because
+    Qt writes local time with no offset at all.
+    """
+    iso_with_ms, local_time = _qt_iso_enums()
+    if value.timeSpec() == local_time:
+        value = value.toOffsetFromUtc(value.offsetFromUtc())
+    return str(value.toString(iso_with_ms))
+
+
 def temporal_iso(value: Any) -> tuple[bool, str | None]:
     """ISO 8601 text for a date, time or datetime, Qt or Python.
 
@@ -179,6 +203,8 @@ def temporal_iso(value: Any) -> tuple[bool, str | None]:
     an invalid/null Qt date) and ``(False, None)`` for anything else.
     Qt types are recognised by their ``toPy*`` methods rather than by
     importing Qt, so this module stays importable without QGIS.
+    Datetimes always carry a UTC offset: a QDateTime keeps its own zone,
+    and a Python datetime with no zone is read as local time.
     """
     for method in ("toPyDateTime", "toPyDate", "toPyTime"):
         convert = getattr(value, method, None)
@@ -186,8 +212,14 @@ def temporal_iso(value: Any) -> tuple[bool, str | None]:
             is_valid = getattr(value, "isValid", None)
             if callable(is_valid) and not is_valid():
                 return True, None
+            if method == "toPyDateTime":
+                return True, _qdatetime_iso(value)
             return True, convert().isoformat()
-    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            value = value.astimezone()
+        return True, value.isoformat()
+    if isinstance(value, (datetime.date, datetime.time)):
         return True, value.isoformat()
     return False, None
 
