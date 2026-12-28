@@ -421,12 +421,26 @@ class TestFormatError:
     def test_cancelled(self) -> None:
         assert format_error(TaskCancelledError("x")) == "Cancelled."
 
-    def test_auth_error_gets_actionable_message(self) -> None:
-        from gratisgis_client import AuthError
+    def test_an_expired_sign_in_says_sign_in_again(self) -> None:
+        from gratisgis_client import SignInExpiredError
 
-        text = format_error(AuthError("Portal GET /items failed: HTTP 401", status=401))
+        text = format_error(
+            SignInExpiredError("Portal GET /items failed: HTTP 401", status=401)
+        )
         assert "Sign in again" in text
         assert "GratisGIS > Connections" in text
+
+    def test_a_network_or_server_failure_does_not_say_sign_in_again(self) -> None:
+        from gratisgis_client import AuthError
+
+        for exc in (
+            AuthError("Could not reach token endpoint at https://auth.example.com: dns"),
+            AuthError("Token refresh failed: HTTP 503", status=503),
+            AuthError("OIDC discovery failed at https://x: timed out"),
+        ):
+            text = format_error(exc)
+            assert "Sign in again" not in text
+            assert "Couldn't reach the portal" in text
 
     def test_a_403_shows_the_portals_reason_not_sign_in_advice(self) -> None:
         from gratisgis_client import AuthError
@@ -441,11 +455,11 @@ class TestFormatError:
         assert "You do not have edit permission on this item" in text
         assert "Sign in again from" not in text
 
-    def test_a_403_from_the_token_flow_keeps_the_sign_in_advice(self) -> None:
+    def test_a_403_from_the_token_flow_is_not_called_an_expired_sign_in(self) -> None:
         from gratisgis_client import AuthError
 
         text = format_error(AuthError("Token refresh refused", status=403))
-        assert "Sign in again" in text
+        assert "Sign in again" not in text
 
     def test_portal_error_includes_status_and_code(self) -> None:
         from gratisgis_client import PortalError

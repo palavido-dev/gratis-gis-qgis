@@ -26,6 +26,7 @@ from gratisgis_client.errors import (
     ConflictError,
     NotFoundError,
     PortalError,
+    SignInExpiredError,
     ValidationError,
 )
 from gratisgis_client.transport import (
@@ -188,6 +189,13 @@ class PortalHttp:
             _log.debug("401 from %s %s; refreshing and retrying once", method, path)
             headers["Authorization"] = f"Bearer {self._auth.force_refresh()}"
             response = self._send(method, url, headers, body, timeout, path=path)
+            if response.status == 401:
+                # Still refused with a freshly refreshed token: the sign-in is
+                # not usable, and only signing in again helps.
+                error = self._error_for(401, response, method, path)
+                raise SignInExpiredError(
+                    str(error), status=401, body=error.body, code=error.code
+                )
 
         return self._handle_response(response, method=method, path=path, expect_status=expect_status)
 

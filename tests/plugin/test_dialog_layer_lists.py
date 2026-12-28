@@ -182,6 +182,13 @@ class _FakeCombo:
     def __init__(self) -> None:
         self.items: list[tuple[str, Any]] = []
         self.enabled = True
+        self.current = 0
+
+    def setCurrentIndex(self, index: int) -> None:  # Qt API name
+        self.current = index
+
+    def insertItem(self, index: int, text: str, userData: Any = None) -> None:  # Qt API name
+        self.items.insert(index, (text, userData))
 
     def addItem(self, text: str, userData: Any = None) -> None:  # QGIS API name
         self.items.append((text, userData))
@@ -364,6 +371,52 @@ class TestPushDialogLayerList:
         layer = _FakeVectorLayer("Lookup", oapif_uri(_PORTAL, "item-1__lookup"))
         combo = _populate(push_mod, "PushEditsDialog", monkeypatch, {"L2": layer})
         assert combo.items == [("Lookup", "L2")]
+
+    def test_opens_on_the_layer_that_was_right_clicked(
+        self, push_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The live layer comes first in the project; the clone was clicked.
+        live = _FakeVectorLayer("Live", oapif_uri(_PORTAL, "item-1__lookup"))
+        clicked = _FakeVectorLayer("Other", oapif_uri(_PORTAL, "item-2__lookup"))
+        monkeypatch.setattr(push_mod, "QgsVectorLayer", _FakeVectorLayer)
+        monkeypatch.setattr(push_mod, "QgsProject", _fake_project({"A": live, "B": clicked}))
+        combo = _FakeCombo()
+        push_mod.PushEditsDialog._populate_layer_combo(
+            SimpleNamespace(_layer_combo=combo, _preselect_layer_id="B")
+        )
+        assert combo.items == [("Live", "A"), ("Other", "B")]
+        assert combo.current == 1
+
+    def test_selects_nothing_and_says_why_when_the_clicked_layer_cannot_sync(
+        self, push_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        live = _FakeVectorLayer("Live", oapif_uri(_PORTAL, "item-1__lookup"))
+        shapefile = _FakeVectorLayer("Roads", "/home/matt/roads.shp")
+        monkeypatch.setattr(push_mod, "QgsVectorLayer", _FakeVectorLayer)
+        monkeypatch.setattr(
+            push_mod, "QgsProject", _fake_project({"A": live, "S": shapefile})
+        )
+        combo = _FakeCombo()
+        dialog = SimpleNamespace(_layer_combo=combo, _preselect_layer_id="S")
+        push_mod.PushEditsDialog._populate_layer_combo(dialog)
+        # A first entry with no layer, selected; the real layer is still listed.
+        assert combo.items == [("(pick a layer to sync)", None), ("Live", "A")]
+        assert combo.current == 0
+        assert combo.enabled
+        assert "Roads" in dialog._unsyncable_note
+        assert "can't be synced" in dialog._unsyncable_note
+
+    def test_no_note_when_no_layer_was_clicked(
+        self, push_mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        live = _FakeVectorLayer("Live", oapif_uri(_PORTAL, "item-1__lookup"))
+        monkeypatch.setattr(push_mod, "QgsVectorLayer", _FakeVectorLayer)
+        monkeypatch.setattr(push_mod, "QgsProject", _fake_project({"A": live}))
+        combo = _FakeCombo()
+        dialog = SimpleNamespace(_layer_combo=combo)
+        push_mod.PushEditsDialog._populate_layer_combo(dialog)
+        assert combo.items == [("Live", "A")]
+        assert not hasattr(dialog, "_unsyncable_note")
 
     def test_lists_an_offline_clone(
         self,

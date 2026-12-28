@@ -53,6 +53,18 @@ class AuthError(PortalError):
     """
 
 
+class SignInExpiredError(AuthError):
+    """The stored sign-in can no longer be used and the person has to sign in again.
+
+    Raised only when that is certain: nothing stored, a refresh token that
+    is locally stale, a refresh the identity provider answered with
+    ``invalid_grant`` (an expired, revoked or ended session), or a portal
+    401 that is still there after one forced refresh. A network failure, a
+    server error or a malformed answer stays a plain ``AuthError``: the
+    stored tokens are fine and trying again may work.
+    """
+
+
 class NotFoundError(PortalError):
     """The portal returned 404 for the requested resource."""
 

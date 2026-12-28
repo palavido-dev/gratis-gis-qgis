@@ -16,6 +16,7 @@ from gratisgis_client.errors import (
     ConflictError,
     NotFoundError,
     PortalError,
+    SignInExpiredError,
     ValidationError,
 )
 from gratisgis_client.http import PortalHttp
@@ -126,6 +127,42 @@ def test_401_triggers_one_shot_refresh_then_succeeds() -> None:
     api_requests = [r for r in transport.requests if "/api/items" in r.url]
     assert api_requests[0].headers.get("Authorization") == "Bearer access-old"
     assert api_requests[1].headers.get("Authorization") == "Bearer access-new"
+
+
+def test_a_401_that_survives_the_retry_is_an_expired_sign_in() -> None:
+    config = _config()
+    discovery = {
+        "issuer": config.oidc_issuer,
+        "authorization_endpoint": f"{config.oidc_issuer}/auth",
+        "token_endpoint": f"{config.oidc_issuer}/token",
+    }
+
+    def handler(request: TransportRequest) -> TransportResponse:
+        if request.url.endswith("/.well-known/openid-configuration"):
+            return json_response(discovery)
+        if request.url.endswith("/token"):
+            return json_response(
+                {
+                    "access_token": "access-new",
+                    "refresh_token": "refresh-2",
+                    "expires_in": 300,
+                    "refresh_expires_in": 3600,
+                    "token_type": "Bearer",
+                }
+            )
+        return json_response({"message": "expired"}, status=401)
+
+    portal = _portal(FakeTransport(handler=handler), _fresh())
+    with pytest.raises(SignInExpiredError) as exc:
+        portal.request_json("GET", "/items")
+    assert exc.value.status == 401
+
+
+def test_a_403_is_a_refusal_not_an_expired_sign_in() -> None:
+    portal = _portal(FakeTransport().add(json_response({"message": "no"}, status=403)), _fresh())
+    with pytest.raises(AuthError) as exc:
+        portal.request_json("GET", "/items")
+    assert not isinstance(exc.value, SignInExpiredError)
 
 
 def test_500_raises_generic_portalerror() -> None:
