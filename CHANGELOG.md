@@ -45,6 +45,16 @@ for the client library; the QGIS plugin uses its own version line in
   date goes out as null. The attribute hash used to spot local edits is
   unchanged, so existing clones don't read every dated row as edited
   after the update.
+- **Sync opens on the layer you right-clicked.** A cloned layer used to
+  open with the live portal layer selected and say "Nothing to push"
+  until the Layer list was switched. If the right-clicked layer cannot be
+  synced (a shapefile, a layer from elsewhere), the dialog says so,
+  selects nothing and keeps Sync greyed until you pick a layer.
+- **"Sign in again" is shown only when the sign-in has really expired.**
+  A network failure or a sign-in service that is restarting no longer
+  tells you to sign in again (or shows "Token refresh failed: HTTP 400" on
+  every Browser folder); it says the portal could not be reached. A failed
+  refresh now writes the reason the sign-in service gave to the plugin log.
 
 ## [1.0.8] - 2026-12-22
 
