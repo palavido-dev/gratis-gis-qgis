@@ -299,6 +299,14 @@ about publishing it first, and that the per-row **"Publish as data
 layer..."** button opens the publish dialog with that layer already
 selected.
 
+**Release check for 1.1.0 (publish changes):** before the plugin goes to
+the catalog, publish a project that has a layer with simple field labels
+turned on and a layer with a visibility scale range (and a label scale
+range). Open the published map in the portal and confirm the camera is
+where QGIS showed it (not the world view), the labels appear, the layer
+only draws inside its scale range, and the sharing choices read Private,
+Your organization and Public.
+
 ---
 
 ## Test 8. Sign out and back in (3 min)
