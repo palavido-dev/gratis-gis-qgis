@@ -223,6 +223,7 @@ class TestCaptureLabelsAndScale:
         assert out["size"] == 16.0  # 12 pt at 96 dpi
         assert out["color"] == "#000000"
         assert out["haloColor"] == "#ffffff"
+        assert out["haloWidth"] == 3.8  # 1 mm, the buffer default unit
 
     def test_an_expression_label_is_left_out(self) -> None:
         from gratisgis_qgis.symbology import capture_layer_labels
