@@ -250,3 +250,44 @@ class TestCaptureLabelsAndScale:
             50000.0, 1000.0, 5000.0, 100.0,
         )
         assert capture_scale_ranges(object()) == (0.0, 0.0, 0.0, 0.0)
+
+
+class _UnitBuffer(_Buffer):
+    def __init__(self, unit: int) -> None:
+        super().__init__(True)
+        self._u = unit
+
+    def size(self) -> float: return 2.0
+    def sizeUnit(self) -> int: return self._u
+
+
+class _UnitFormat(_Format):
+    def __init__(self, text_unit: int, halo_unit: int) -> None:
+        super().__init__()
+        self._tu = text_unit
+        self._hu = halo_unit
+
+    def sizeUnit(self) -> int: return self._tu
+    def buffer(self) -> _UnitBuffer: return _UnitBuffer(self._hu)  # type: ignore[override]
+
+
+class TestLabelUnits:
+    def _out(self, text_unit: int, halo_unit: int) -> dict[str, Any] | None:
+        from gratisgis_qgis.symbology import capture_layer_labels
+
+        settings = _Settings()
+        settings.format = lambda: _UnitFormat(text_unit, halo_unit)  # type: ignore[method-assign]
+        return capture_layer_labels(_LabelLayer(_Labeling(settings)))
+
+    def test_points_millimetres_and_pixels(self) -> None:
+        out = self._out(4, 0)  # text in points, halo in mm
+        assert out is not None
+        assert out["size"] == 16.0 and out["haloWidth"] == 7.6
+        out = self._out(2, 2)  # both pixels
+        assert out is not None
+        assert out["size"] == 12.0 and out["haloWidth"] == 2.0
+
+    def test_map_units_keep_the_portal_default(self) -> None:
+        out = self._out(1, 1)  # map units
+        assert out is not None
+        assert "size" not in out and "haloWidth" not in out

@@ -510,13 +510,19 @@ def _style_from_symbol(layer: Any, symbol: Any) -> dict[str, Any] | None:
 _PX_PER_UNIT = {0: 96 / 25.4, 2: 1.0, 4: 96 / 72, 5: 96.0}
 
 
-def _to_px(value: float, unit: Any, default_unit: int) -> float:
-    """A QGIS size in its own unit as CSS pixels."""
-    code = getattr(unit, "value", unit)
-    factor = _PX_PER_UNIT.get(code if isinstance(code, int) else default_unit)
-    if factor is None:
-        factor = _PX_PER_UNIT[default_unit]
-    return float(value) * factor
+def _to_px(value: float, unit: Any, default_unit: int) -> float | None:
+    """A QGIS size in its own unit as CSS pixels.
+
+    ``unit`` None means the caller could not read one, so the QGIS default
+    for that setting applies. A unit with no fixed pixel size (map units,
+    percent) returns None and the caller keeps the portal's default.
+    """
+    if unit is None:
+        code: Any = default_unit
+    else:
+        code = getattr(unit, "value", unit)
+    factor = _PX_PER_UNIT.get(code) if isinstance(code, int) else None
+    return None if factor is None else float(value) * factor
 
 
 def capture_layer_labels(layer: Any) -> dict[str, Any] | None:
@@ -540,11 +546,10 @@ def capture_layer_labels(layer: Any) -> dict[str, Any] | None:
         if not field or bool(settings.isExpression):
             return None
         fmt = settings.format()
-        out: dict[str, Any] = {
-            "enabled": True,
-            "template": "{{" + field + "}}",
-            "size": round(max(1.0, _to_px(fmt.size(), getattr(fmt, "sizeUnit", lambda: None)(), 4)), 1),
-        }
+        out: dict[str, Any] = {"enabled": True, "template": "{{" + field + "}}"}
+        size = _to_px(fmt.size(), getattr(fmt, "sizeUnit", lambda: None)(), 4)
+        if size is not None:
+            out["size"] = round(max(1.0, size), 1)
         color = _symbol_rgba(fmt)
         if color is not None:
             out["color"] = color_text((*color[:3], 255))
@@ -552,9 +557,9 @@ def capture_layer_labels(layer: Any) -> dict[str, Any] | None:
         if buf.enabled():
             halo = buf.color()
             out["haloColor"] = color_text((halo.red(), halo.green(), halo.blue(), 255))
-            out["haloWidth"] = round(
-                max(0.5, _to_px(buf.size(), getattr(buf, "sizeUnit", lambda: None)(), 0)), 1
-            )
+            width = _to_px(buf.size(), getattr(buf, "sizeUnit", lambda: None)(), 0)
+            if width is not None:
+                out["haloWidth"] = round(max(0.5, width), 1)
         return out
     except Exception:
         _log.debug("label capture failed", exc_info=True)

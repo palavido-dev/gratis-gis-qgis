@@ -476,6 +476,10 @@ def _zoom_or_none(scale: float, latitude: float) -> float | None:
     """Portal zoom for a QGIS scale denominator, or None for no limit."""
     if not scale or scale <= 0:
         return None
+    # An unusable latitude has no zoom; zoom_for_scale would say 0, which
+    # as a maximum hides the layer at every zoom.
+    if not -90.0 <= latitude <= 90.0:
+        return None
     return round(zoom_for_scale(scale, latitude), 1)
 
 

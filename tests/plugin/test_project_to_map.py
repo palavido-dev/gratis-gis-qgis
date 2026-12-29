@@ -529,3 +529,15 @@ class TestPortalSourcedExternalLayers:
         assert result.data["basemap"] == ""
         assert result.data["layers"] == []
         assert len(result.skipped) == 1
+
+
+def test_a_scale_range_with_no_usable_latitude_is_no_limit() -> None:
+    lyr = CanvasLayer(
+        name="A",
+        source_uri=_oapif_layer("abc-123", "A").source_uri,
+        provider="OAPIF",
+        visible=True,
+        max_scale=1000.0,
+    )
+    snap = ProjectSnapshot(title="t", layers=[lyr], viewport=CanvasViewport(0.0, 1e6, 3.0))
+    assert translate(snap).data["layers"][0]["scale"]["maxZoom"] is None
