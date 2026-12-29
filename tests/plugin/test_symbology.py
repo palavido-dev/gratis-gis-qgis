@@ -150,3 +150,102 @@ class TestClassBreaks:
         }
         entries = tile_style_entries(_style(), renderer)
         assert all(e.filter == "" for e in entries)
+
+
+class _Color:
+    def __init__(self, r: int, g: int, b: int, a: int = 255) -> None:
+        self._v = (r, g, b, a)
+
+    def red(self) -> int: return self._v[0]
+    def green(self) -> int: return self._v[1]
+    def blue(self) -> int: return self._v[2]
+    def alpha(self) -> int: return self._v[3]
+
+
+class _Buffer:
+    def __init__(self, on: bool) -> None:
+        self._on = on
+
+    def enabled(self) -> bool: return self._on
+    def size(self) -> float: return 1.0
+    def color(self) -> _Color: return _Color(255, 255, 255)
+
+
+class _Format:
+    def __init__(self, halo: bool = True) -> None:
+        self._halo = halo
+
+    def size(self) -> float: return 12.0
+    def color(self) -> _Color: return _Color(0, 0, 0)
+    def buffer(self) -> _Buffer: return _Buffer(self._halo)
+
+
+class _Settings:
+    def __init__(self, field: str = "name", expression: bool = False) -> None:
+        self.fieldName = field
+        self.isExpression = expression
+        self.scaleVisibility = True
+        self.minimumScale = 5000.0
+        self.maximumScale = 100.0
+
+    def format(self) -> _Format: return _Format()
+
+
+class _Labeling:
+    def __init__(self, settings: _Settings, kind: str = "simple") -> None:
+        self._s = settings
+        self._k = kind
+
+    def type(self) -> str: return self._k
+    def settings(self) -> _Settings: return self._s
+
+
+class _LabelLayer:
+    def __init__(self, labeling: _Labeling | None, enabled: bool = True) -> None:
+        self._l = labeling
+        self._e = enabled
+
+    def labelsEnabled(self) -> bool: return self._e
+    def labeling(self) -> _Labeling | None: return self._l
+    def hasScaleBasedVisibility(self) -> bool: return True
+    def minimumScale(self) -> float: return 50000.0
+    def maximumScale(self) -> float: return 1000.0
+
+
+class TestCaptureLabelsAndScale:
+    def test_a_simple_field_label_is_carried(self) -> None:
+        from gratisgis_qgis.symbology import capture_layer_labels
+
+        out = capture_layer_labels(_LabelLayer(_Labeling(_Settings("name"))))
+        assert out is not None
+        assert out["enabled"] is True
+        assert out["template"] == "{{name}}"
+        assert out["size"] == 16.0  # 12 pt at 96 dpi
+        assert out["color"] == "#000000"
+        assert out["haloColor"] == "#ffffff"
+
+    def test_an_expression_label_is_left_out(self) -> None:
+        from gratisgis_qgis.symbology import capture_layer_labels
+
+        layer = _LabelLayer(_Labeling(_Settings("upper(name)", expression=True)))
+        assert capture_layer_labels(layer) is None
+
+    def test_rule_based_labels_are_left_out(self) -> None:
+        from gratisgis_qgis.symbology import capture_layer_labels
+
+        assert capture_layer_labels(_LabelLayer(_Labeling(_Settings(), "rule-based"))) is None
+
+    def test_labels_switched_off_or_missing_are_left_out(self) -> None:
+        from gratisgis_qgis.symbology import capture_layer_labels
+
+        assert capture_layer_labels(_LabelLayer(_Labeling(_Settings()), enabled=False)) is None
+        assert capture_layer_labels(_LabelLayer(None)) is None
+        assert capture_layer_labels(object()) is None
+
+    def test_scale_ranges(self) -> None:
+        from gratisgis_qgis.symbology import capture_scale_ranges
+
+        assert capture_scale_ranges(_LabelLayer(_Labeling(_Settings()))) == (
+            50000.0, 1000.0, 5000.0, 100.0,
+        )
+        assert capture_scale_ranges(object()) == (0.0, 0.0, 0.0, 0.0)

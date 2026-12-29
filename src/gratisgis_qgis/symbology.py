@@ -503,3 +503,63 @@ def _style_from_symbol(layer: Any, symbol: Any) -> dict[str, Any] | None:
     with contextlib.suppress(Exception):
         entry["radius"] = round(max(0.5, float(symbol.size()) / 0.26 / 2), 2)
     return {"point": entry}
+
+
+def capture_layer_labels(layer: Any) -> dict[str, Any] | None:
+    """Portal MapLayerLabels keys for a layer's simple field labels.
+
+    Carried: labels switched on that show one field (not an expression),
+    their size (QGIS points to pixels), color and halo. Everything else
+    returns None and the layer publishes with the portal's default (no
+    labels): rule-based labeling, expressions, and anything QGIS can
+    draw that the portal cannot. A guess here would label a map wrongly,
+    so a label that does not fit is left out rather than approximated.
+    """
+    try:
+        if not layer.labelsEnabled():
+            return None
+        labeling = layer.labeling()
+        if labeling is None or getattr(labeling, "type", lambda: "")() != "simple":
+            return None
+        settings = labeling.settings()
+        field = str(settings.fieldName or "")
+        if not field or bool(settings.isExpression):
+            return None
+        fmt = settings.format()
+        out: dict[str, Any] = {
+            "enabled": True,
+            "template": "{{" + field + "}}",
+            "size": round(max(1.0, float(fmt.size()) * 96 / 72), 1),
+        }
+        color = _symbol_rgba(fmt)
+        if color is not None:
+            out["color"] = color_text((*color[:3], 255))
+        buf = fmt.buffer()
+        if buf.enabled():
+            halo = buf.color()
+            out["haloColor"] = color_text((halo.red(), halo.green(), halo.blue(), 255))
+            out["haloWidth"] = round(max(0.5, float(buf.size()) * 96 / 72), 1)
+        return out
+    except Exception:
+        _log.debug("label capture failed", exc_info=True)
+        return None
+
+
+def capture_scale_ranges(layer: Any) -> tuple[float, float, float, float]:
+    """(min_scale, max_scale, label_min_scale, label_max_scale) as QGIS
+    scale denominators, 0 for no limit.
+
+    ``min`` is the zoomed-out limit (the larger denominator) and ``max``
+    the zoomed-in limit, as QGIS names them.
+    """
+    layer_range = (0.0, 0.0)
+    label_range = (0.0, 0.0)
+    with contextlib.suppress(Exception):
+        if layer.hasScaleBasedVisibility():
+            layer_range = (float(layer.minimumScale()), float(layer.maximumScale()))
+    with contextlib.suppress(Exception):
+        settings = layer.labeling().settings()
+        if settings.scaleVisibility:
+            label_range = (float(settings.minimumScale), float(settings.maximumScale))
+    return (*layer_range, *label_range)
+

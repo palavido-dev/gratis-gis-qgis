@@ -9,6 +9,34 @@ for the client library; the QGIS plugin uses its own version line in
 
 ## [Unreleased]
 
+### Fixed
+
+- **A published map keeps its camera.** The map's center and zoom were
+  written inside a `view` block that the portal does not read, so a
+  map published from QGIS opened at the portal's world default. They
+  are now written at the top level, like the portal's own maps.
+- **A published map opens at the view QGIS showed.** The conversion
+  between a QGIS scale and a portal zoom used the 256 pixel tile figure
+  (0.28 mm pixels), which is about 0.9 of a zoom level more than the
+  portal means by the same number. It now uses the portal's own
+  definition, the same one the ArcGIS Pro add-in uses. Opening a portal
+  map in QGIS uses the same figure, so a map still lands where it was.
+- **Two layers with the same name no longer share a layer id** in a
+  published map.
+
+### Changed
+
+- **A published map carries every layer setting block**, not only the
+  source and symbols, and now also each layer's simple field labels and
+  its visibility scale range (and label scale range). Label expressions,
+  rule-based labels and map tips have no portal equivalent and are not
+  carried.
+- **Sharing choices use the portal's words**: Private, Your organization,
+  Public, in the Publish dialogs, the Sharing dialog, the Browser
+  tooltips and the Processing algorithms. The Publish dialogs no longer
+  say "anyone with the link" for Public, which means anyone on the
+  internet.
+
 ### Added
 
 - **Sync offers to put back a portal id that was cleared.** Blanking a
