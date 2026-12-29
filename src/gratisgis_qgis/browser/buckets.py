@@ -171,9 +171,9 @@ def _infer_caller_id(items: list[ItemSummary]) -> str | None:
 #: Plain words for the access values, shared vocabulary with the
 #: sharing dialog (a test pins the two against each other).
 ACCESS_LABELS: dict[str, str] = {
-    "private": "Only me",
-    "org": "My organization",
-    "public": "Everyone",
+    "private": "Private",
+    "org": "Your organization",
+    "public": "Public",
 }
 
 #: Plain words for the item types a tooltip names. Anything absent

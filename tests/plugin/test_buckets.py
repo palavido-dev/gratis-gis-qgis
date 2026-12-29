@@ -140,7 +140,7 @@ class TestItemTooltip:
             _item(id="i-1", title="Parcels", access="org", owner="u1")
         )
         assert "Data layer" in text
-        assert "My organization" in text
+        assert "Your organization" in text
         assert "Updated 2026-" in text
         assert "Item id: " in text, (
             "the clone Processing algorithm takes an item id; the "
@@ -173,9 +173,9 @@ class TestItemTooltip:
         from gratisgis_qgis.browser.buckets import ACCESS_LABELS
 
         labels = {
-            "private": "Only me",
-            "org": "My organization",
-            "public": "Everyone",
+            "private": "Private",
+            "org": "Your organization",
+            "public": "Public",
         }
         assert labels == ACCESS_LABELS
 

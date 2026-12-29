@@ -35,16 +35,16 @@ _log = get_logger(__name__)
 #: words, no jargon: the audience is someone deciding who sees their
 #: work, not someone who knows what an ACL is.
 SHARING_CHOICES: tuple[tuple[str, str, str], ...] = (
-    ("private", "Only me", "Nobody else can see or use this item."),
+    ("private", "Private", "Only you and people you share with."),
     (
         "org",
-        "My organization",
-        "Everyone signed in to this portal can see and use it.",
+        "Your organization",
+        "Everyone with a login in your org.",
     ),
     (
         "public",
-        "Everyone",
-        "Anyone can see and use it, signed in or not.",
+        "Public",
+        "Anyone on the internet.",
     ),
 )
 

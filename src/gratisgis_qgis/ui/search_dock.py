@@ -375,7 +375,7 @@ class GratisGISSearchDock(QDockWidget):
         dlg.exec()
 
 def _format_result_row(item: ItemSummary) -> str:
-    # Same words as the Browser tooltip ("My organization", "Everyone"),
+    # Same words as the Browser tooltip ("Your organization", "Public"),
     # so the two never read as disagreeing about one layer.
     access = ACCESS_LABELS.get(item.access or "", item.access)
     return f"{item.title}  -  {item.type}  ({access})"

@@ -503,3 +503,84 @@ def _style_from_symbol(layer: Any, symbol: Any) -> dict[str, Any] | None:
     with contextlib.suppress(Exception):
         entry["radius"] = round(max(0.5, float(symbol.size()) / 0.26 / 2), 2)
     return {"point": entry}
+
+
+# QgsUnit.RenderUnit values (QGIS 3 and 4 agree): 0 mm, 2 pixels, 4 points,
+# 5 inches. Anything else (map units, percent) is read as the default.
+_PX_PER_UNIT = {0: 96 / 25.4, 2: 1.0, 4: 96 / 72, 5: 96.0}
+
+
+def _to_px(value: float, unit: Any, default_unit: int) -> float | None:
+    """A QGIS size in its own unit as CSS pixels.
+
+    ``unit`` None means the caller could not read one, so the QGIS default
+    for that setting applies. A unit with no fixed pixel size (map units,
+    percent) returns None and the caller keeps the portal's default.
+    """
+    if unit is None:
+        code: Any = default_unit
+    else:
+        code = getattr(unit, "value", unit)
+    factor = _PX_PER_UNIT.get(code) if isinstance(code, int) else None
+    return None if factor is None else float(value) * factor
+
+
+def capture_layer_labels(layer: Any) -> dict[str, Any] | None:
+    """Portal MapLayerLabels keys for a layer's simple field labels.
+
+    Carried: labels switched on that show one field (not an expression),
+    their size (QGIS points to pixels), color and halo. Everything else
+    returns None and the layer publishes with the portal's default (no
+    labels): rule-based labeling, expressions, and anything QGIS can
+    draw that the portal cannot. A guess here would label a map wrongly,
+    so a label that does not fit is left out rather than approximated.
+    """
+    try:
+        if not layer.labelsEnabled():
+            return None
+        labeling = layer.labeling()
+        if labeling is None or getattr(labeling, "type", lambda: "")() != "simple":
+            return None
+        settings = labeling.settings()
+        field = str(settings.fieldName or "")
+        if not field or bool(settings.isExpression):
+            return None
+        fmt = settings.format()
+        out: dict[str, Any] = {"enabled": True, "template": "{{" + field + "}}"}
+        size = _to_px(fmt.size(), getattr(fmt, "sizeUnit", lambda: None)(), 4)
+        if size is not None:
+            out["size"] = round(max(1.0, size), 1)
+        color = _symbol_rgba(fmt)
+        if color is not None:
+            out["color"] = color_text((*color[:3], 255))
+        buf = fmt.buffer()
+        if buf.enabled():
+            halo = buf.color()
+            out["haloColor"] = color_text((halo.red(), halo.green(), halo.blue(), 255))
+            width = _to_px(buf.size(), getattr(buf, "sizeUnit", lambda: None)(), 0)
+            if width is not None:
+                out["haloWidth"] = round(max(0.5, width), 1)
+        return out
+    except Exception:
+        _log.debug("label capture failed", exc_info=True)
+        return None
+
+
+def capture_scale_ranges(layer: Any) -> tuple[float, float, float, float]:
+    """(min_scale, max_scale, label_min_scale, label_max_scale) as QGIS
+    scale denominators, 0 for no limit.
+
+    ``min`` is the zoomed-out limit (the larger denominator) and ``max``
+    the zoomed-in limit, as QGIS names them.
+    """
+    layer_range = (0.0, 0.0)
+    label_range = (0.0, 0.0)
+    with contextlib.suppress(Exception):
+        if layer.hasScaleBasedVisibility():
+            layer_range = (float(layer.minimumScale()), float(layer.maximumScale()))
+    with contextlib.suppress(Exception):
+        settings = layer.labeling().settings()
+        if settings.scaleVisibility:
+            label_range = (float(settings.minimumScale), float(settings.maximumScale))
+    return (*layer_range, *label_range)
+

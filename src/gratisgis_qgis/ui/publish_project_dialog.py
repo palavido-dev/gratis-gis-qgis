@@ -863,6 +863,15 @@ def _build_snapshot(iface: QgisInterface, title: str) -> ProjectSnapshot:
             style, renderer = capture_layer_symbology(ml)
         except Exception:
             _log.debug("symbology capture failed for %s", ml.name(), exc_info=True)
+        labels = None
+        scales = (0.0, 0.0, 0.0, 0.0)
+        try:
+            from ..symbology import capture_layer_labels, capture_scale_ranges
+
+            labels = capture_layer_labels(ml)
+            scales = capture_scale_ranges(ml)
+        except Exception:
+            _log.debug("label and scale capture failed for %s", ml.name(), exc_info=True)
         layers.append(
             CanvasLayer(
                 name=ml.name(),
@@ -875,6 +884,11 @@ def _build_snapshot(iface: QgisInterface, title: str) -> ProjectSnapshot:
                 portal_renderer=renderer,
                 portal_item_id=item_id,
                 portal_layer_key=layer_key,
+                portal_labels=labels,
+                min_scale=scales[0],
+                max_scale=scales[1],
+                label_min_scale=scales[2],
+                label_max_scale=scales[3],
             )
         )
 
@@ -1005,9 +1019,9 @@ class _QuickItemDialog(QDialog):
         self._description_input = QPlainTextEdit()
         self._description_input.setFixedHeight(56)
         self._access_combo = QComboBox()
-        self._access_combo.addItem("Private (only you)", "private")
-        self._access_combo.addItem("Org (everyone in your org)", "org")
-        self._access_combo.addItem("Public (anyone with the link)", "public")
+        self._access_combo.addItem("Private", "private")
+        self._access_combo.addItem("Your organization", "org")
+        self._access_combo.addItem("Public", "public")
 
         form = QFormLayout()
         form.addRow("Title:", self._title_input)

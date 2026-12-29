@@ -103,6 +103,24 @@ class CanvasLayer:
     portal_layer_key: str | None = None
     """Sublayer within ``portal_item_id``, when it has more than one."""
 
+    portal_labels: dict[str, Any] | None = None
+    """Portal MapLayerLabels keys captured from simple QGIS field labels
+    (enabled, template, size, color, halo). None when the layer has no
+    labels the portal can draw."""
+
+    min_scale: float = 0.0
+    """QGIS scale denominator the layer is hidden beyond when zoomed out
+    (its ``minimumScale``), or 0 for no limit."""
+
+    max_scale: float = 0.0
+    """Scale denominator the layer is hidden below when zoomed in (its
+    ``maximumScale``), or 0 for no limit."""
+
+    label_min_scale: float = 0.0
+    """The same pair for the labels alone; 0 for no limit."""
+
+    label_max_scale: float = 0.0
+
 
 @dataclass(frozen=True)
 class CanvasViewport:
@@ -269,10 +287,9 @@ def translate(
     included_ids: list[str] = []
     skipped: list[SkippedLayer] = []
     basemap_item_id = ""
-    # Top-of-list = bottom-of-canvas; QGIS draws bottom-up. The
-    # portal's MapData.layers is the same order convention, so we
-    # pass the list through as-is. The dialog hands us the
-    # snapshot in canvas order; reversal happens there if needed.
+    # The snapshot is in Layers panel order, top of the panel first.
+    # The portal's MapData.layers puts index 0 on top as well, so the
+    # list goes through as it is. Nothing is reversed anywhere.
     for lyr in snapshot.layers:
         resolved = _resolve_layer(lyr, index)
         if resolved is None:
@@ -290,6 +307,8 @@ def translate(
             map_layers.append(
                 _emit_layer(
                     lyr,
+                    index=len(map_layers),
+                    latitude=snapshot.viewport.center_lat,
                     source={
                         "kind": "data-layer",
                         "itemId": resolved.item_id,
@@ -328,7 +347,14 @@ def translate(
             if ref.bbox_wgs84 is not None:
                 tile_source["bboxWgs84"] = list(ref.bbox_wgs84)
             included_ids.append(lyr.qgis_layer_id or "")
-            map_layers.append(_emit_layer(lyr, source=tile_source))
+            map_layers.append(
+                _emit_layer(
+                    lyr,
+                    source=tile_source,
+                    index=len(map_layers),
+                    latitude=snapshot.viewport.center_lat,
+                )
+            )
             continue
         if isinstance(resolved, _ResolvedArcgisRest):
             source: dict[str, Any] = {
@@ -340,7 +366,14 @@ def translate(
             if resolved.source_item_id:
                 source["sourceItemId"] = resolved.source_item_id
             included_ids.append(lyr.qgis_layer_id or "")
-            map_layers.append(_emit_layer(lyr, source=source))
+            map_layers.append(
+                _emit_layer(
+                    lyr,
+                    source=source,
+                    index=len(map_layers),
+                    latitude=snapshot.viewport.center_lat,
+                )
+            )
             continue
         # _resolve_layer returned an unknown type -- shouldn't
         # happen, but skip rather than crash if it does.
@@ -354,23 +387,33 @@ def translate(
     data: dict[str, Any] = {
         "version": 1,
         "basemap": basemap_item_id,
+        "center": [snapshot.viewport.center_lng, snapshot.viewport.center_lat],
+        "zoom": snapshot.viewport.zoom,
+        "bearing": 0,
+        "pitch": 0,
         "layers": map_layers,
-        "view": {
-            "center": [snapshot.viewport.center_lng, snapshot.viewport.center_lat],
-            "zoom": snapshot.viewport.zoom,
-        },
     }
     return MapTranslation(
         data=data, skipped=skipped, included_layer_ids=included_ids
     )
 
 
-#: Web Mercator scale denominator at zoom 0, ON THE EQUATOR.
+#: The portal's scale denominator at zoom 0, ON THE EQUATOR.
 #:
-#: The qualifier is the whole point. This is the OGC WebMercatorQuad
-#: zoom-0 denominator, and Mercator scale grows with 1/cos(latitude),
-#: so it describes zoom 0 only where the projection touches the globe.
-WEB_MERCATOR_SCALE_Z0 = 559082264.0287178
+#: Same definition as ``zoomForScale`` in the portal's web-mercator.ts and
+#: ``MapBuilder.ZoomForScale`` in the ArcGIS Pro add-in: MapLibre zoom, which
+#: puts the world on 512 pixel tiles (512 * 2**zoom pixels wide), and a
+#: 96 dpi screen (0.0254 / 96 metres per pixel). The old constant here,
+#: 559,082,264, is the 256 pixel tile figure at 0.28 mm per pixel, which is
+#: about 0.92 of a zoom level more than the portal means by the same number.
+#: A map published from QGIS opened that much closer than the QGIS canvas
+#: showed, and a scale range landed a level off.
+#:
+#: The qualifier "on the equator" matters: Mercator scale grows with
+#: 1/cos(latitude), so this describes zoom 0 only where the projection
+#: touches the globe.
+EARTH_CIRCUMFERENCE_M = 40075016.686
+WEB_MERCATOR_SCALE_Z0 = EARTH_CIRCUMFERENCE_M / (512 * (0.0254 / 96))
 
 #: Zoom levels the portal's map viewer accepts.
 MIN_ZOOM = 0.0
@@ -418,9 +461,33 @@ def zoom_for_scale(scale: float, latitude_deg: float) -> float:
     return max(MIN_ZOOM, min(MAX_ZOOM, zoom))
 
 
-def _emit_layer(lyr: CanvasLayer, *, source: dict[str, Any]) -> dict[str, Any]:
+def _layer_id(index: int, name: str) -> str:
+    """A layer id that is unique inside the map and safe to read back.
+
+    The position keeps two layers with the same name apart; the name
+    keeps the id readable. Same shape as the ArcGIS Pro add-in's
+    ``pro-<n>-<name>``.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "layer"
+    return f"qgis-{index}-{slug}"
+
+
+def _zoom_or_none(scale: float, latitude: float) -> float | None:
+    """Portal zoom for a QGIS scale denominator, or None for no limit."""
+    if not scale or scale <= 0:
+        return None
+    # An unusable latitude has no zoom; zoom_for_scale would say 0, which
+    # as a maximum hides the layer at every zoom.
+    if not -90.0 <= latitude <= 90.0:
+        return None
+    return round(zoom_for_scale(scale, latitude), 1)
+
+
+def _emit_layer(
+    lyr: CanvasLayer, *, source: dict[str, Any], index: int, latitude: float
+) -> dict[str, Any]:
     entry: dict[str, Any] = {
-        "id": f"qgis-{lyr.name}",
+        "id": _layer_id(index, lyr.name),
         "title": lyr.name,
         "visible": lyr.visible,
         "opacity": _clamp_unit(lyr.opacity),
@@ -433,7 +500,56 @@ def _emit_layer(lyr: CanvasLayer, *, source: dict[str, Any]) -> dict[str, Any]:
         entry["style"] = lyr.portal_style
     if lyr.portal_renderer:
         entry["renderer"] = lyr.portal_renderer
+    # The other settings blocks, written in full so the stored map is
+    # complete (the portal also fills them on read, since 2.6.3). The
+    # values are the map editor's defaults for a new layer, except
+    # where QGIS has an equivalent: simple field labels and the
+    # layer's visibility scale range. QGIS has no counterpart for a
+    # portal pop-up (a map tip is a different thing), so that stays
+    # the default.
+    labels = dict(_DEFAULT_LABELS)
+    if lyr.portal_labels:
+        labels.update(lyr.portal_labels)
+    entry["popup"] = {
+        "enabled": True,
+        "mode": "all",
+        "fields": [],
+        "titleTemplate": "",
+        "bodyTemplate": "",
+    }
+    entry["interactions"] = {
+        "hoverHighlight": True,
+        "editingEnabled": False,
+        "selectable": True,
+    }
+    entry["labels"] = labels
+    entry["search"] = {"enabled": False, "fields": [], "labelTemplate": ""}
+    entry["filter"] = None
+    entry["scale"] = {
+        "minZoom": _zoom_or_none(lyr.min_scale, latitude),
+        "maxZoom": _zoom_or_none(lyr.max_scale, latitude),
+        "scaleWithZoom": True,
+        "labelsMinZoom": _zoom_or_none(lyr.label_min_scale, latitude),
+        "labelsMaxZoom": _zoom_or_none(lyr.label_max_scale, latitude),
+    }
+    entry["access"] = {"policy": "inherit", "entries": []}
     return entry
+
+
+#: The portal's defaults for a layer's labels (DEFAULT_LAYER_LABELS in
+#: shared-types).
+_DEFAULT_LABELS: dict[str, Any] = {
+    "enabled": False,
+    "template": "",
+    "size": 16,
+    "color": "#111827",
+    "haloColor": "#ffffff",
+    "haloWidth": 2.5,
+    "placement": "auto",
+    "anchor": "top",
+    "offsetX": 0,
+    "offsetY": 1.1,
+}
 
 
 # -----------------------------------------------------------
