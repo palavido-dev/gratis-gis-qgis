@@ -17,9 +17,9 @@ from typing import Any
 #: portal vocabulary, with the same plain labels the sharing dialog
 #: uses.
 ACCESS_CHOICES: tuple[tuple[str, str], ...] = (
-    ("private", "Only me"),
-    ("org", "My organization"),
-    ("public", "Everyone"),
+    ("private", "Private"),
+    ("org", "Your organization"),
+    ("public", "Public"),
 )
 
 

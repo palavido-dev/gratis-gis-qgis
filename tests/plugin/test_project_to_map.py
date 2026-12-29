@@ -106,13 +106,65 @@ class TestRecognizedLayers:
         assert layer["source"] == {"kind": "data-layer", "itemId": "xyz-789"}
         assert result.skipped == []
 
-    def test_layer_id_is_namespaced_by_qgis_name(self) -> None:
-        # The portal MapData layers carry a stable per-layer id; we
-        # synthesize one from the QGIS layer name so re-publishing the
-        # same project yields a diffable shape.
+    def test_layer_id_carries_position_and_name(self) -> None:
+        # The id is unique in the map and readable: position plus name.
         snap = _snapshot(_oapif_layer("abc-123", "My Parcels"))
         result = translate(snap)
-        assert result.data["layers"][0]["id"] == "qgis-My Parcels"
+        assert result.data["layers"][0]["id"] == "qgis-0-my_parcels"
+
+    def test_two_layers_with_the_same_name_get_different_ids(self) -> None:
+        snap = _snapshot(
+            _oapif_layer("abc-123", "Parcels"), _oapif_layer("def-456", "Parcels")
+        )
+        ids = [lyr["id"] for lyr in translate(snap).data["layers"]]
+        assert len(set(ids)) == 2
+
+    def test_a_skipped_layer_does_not_leave_a_gap_in_the_ids(self) -> None:
+        snap = _snapshot(
+            _oapif_layer("abc-123", "A"),
+            CanvasLayer(name="Local", source_uri="/x.shp", provider="ogr", visible=True),
+            _oapif_layer("def-456", "B"),
+        )
+        ids = [lyr["id"] for lyr in translate(snap).data["layers"]]
+        assert ids == ["qgis-0-a", "qgis-1-b"]
+
+    def test_every_layer_carries_the_settings_blocks(self) -> None:
+        layer = translate(_snapshot(_oapif_layer("abc-123", "A"))).data["layers"][0]
+        for key in ("popup", "interactions", "labels", "search", "filter", "scale", "access"):
+            assert key in layer
+        assert layer["labels"]["enabled"] is False
+        assert layer["filter"] is None
+        assert layer["scale"]["minZoom"] is None and layer["scale"]["maxZoom"] is None
+
+    def test_scale_range_becomes_zoom_with_the_portal_formula(self) -> None:
+        # 1:24,000 at 40N is zoom 13.2 in the portal (the Pro add-in's test pins the same).
+        lyr = CanvasLayer(
+            name="A",
+            source_uri=_oapif_layer("abc-123", "A").source_uri,
+            provider="OAPIF",
+            visible=True,
+            min_scale=24000.0,
+            max_scale=1000.0,
+        )
+        snap = ProjectSnapshot(
+            title="t", layers=[lyr], viewport=CanvasViewport(-80.0, 40.0, 10.0)
+        )
+        scale = translate(snap).data["layers"][0]["scale"]
+        assert scale["minZoom"] == 13.2
+        assert scale["maxZoom"] == pytest.approx(17.8, abs=0.05)
+
+    def test_captured_labels_are_merged_over_the_defaults(self) -> None:
+        lyr = CanvasLayer(
+            name="A",
+            source_uri=_oapif_layer("abc-123", "A").source_uri,
+            provider="OAPIF",
+            visible=True,
+            portal_labels={"enabled": True, "template": "{{name}}", "size": 14.7},
+        )
+        labels = translate(_snapshot(lyr)).data["layers"][0]["labels"]
+        assert labels["enabled"] is True
+        assert labels["template"] == "{{name}}"
+        assert labels["haloColor"] == "#ffffff"
 
     def test_layered_collection_id_splits_to_itemid_layerkey(self) -> None:
         # Multi-layer items use the `<itemId>__<layerKey>` collection
@@ -281,18 +333,21 @@ class TestLayerOrder:
 
 class TestViewportAndEnvelope:
     def test_viewport_is_emitted_in_lng_lat_order(self) -> None:
-        # MapData.view.center is [lng, lat]; the dialog hands us the
+        # MapData.center is [lng, lat]; the dialog hands us the
         # already-reprojected coordinates so the translator just
         # passes them through. Pinning order here so a future
         # refactor doesn't silently flip them.
         snap = _snapshot()
         result = translate(snap)
-        assert result.data["view"]["center"] == [-80.5, 38.2]
-        assert result.data["view"]["zoom"] == 10.0
+        assert result.data["center"] == [-80.5, 38.2]
+        assert result.data["zoom"] == 10.0
+        # The camera lives at the top level of MapData, not in a view block.
+        assert "view" not in result.data
+        assert result.data["bearing"] == 0 and result.data["pitch"] == 0
 
     def test_envelope_keys_match_portal_map_data_shape(self) -> None:
         # The MapData envelope on the portal carries {version,
-        # basemap, layers, view}. We always emit version=1 and an
+        # basemap, center, zoom, bearing, pitch, layers}. We always emit version=1 and an
         # empty basemap (the portal's default basemap kicks in when
         # the string is empty), so re-publishing doesn't fight the
         # user's portal-level basemap default.
@@ -300,7 +355,7 @@ class TestViewportAndEnvelope:
         assert result.data["version"] == 1
         assert result.data["basemap"] == ""
         assert "layers" in result.data
-        assert "view" in result.data
+        assert "center" in result.data and "zoom" in result.data
 
     def test_empty_project_still_produces_valid_envelope(self) -> None:
         # An empty map is a legitimate starting point: the user can
@@ -474,3 +529,15 @@ class TestPortalSourcedExternalLayers:
         assert result.data["basemap"] == ""
         assert result.data["layers"] == []
         assert len(result.skipped) == 1
+
+
+def test_a_scale_range_with_no_usable_latitude_is_no_limit() -> None:
+    lyr = CanvasLayer(
+        name="A",
+        source_uri=_oapif_layer("abc-123", "A").source_uri,
+        provider="OAPIF",
+        visible=True,
+        max_scale=1000.0,
+    )
+    snap = ProjectSnapshot(title="t", layers=[lyr], viewport=CanvasViewport(0.0, 1e6, 3.0))
+    assert translate(snap).data["layers"][0]["scale"]["maxZoom"] is None

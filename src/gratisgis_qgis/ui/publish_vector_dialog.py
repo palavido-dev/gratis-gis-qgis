@@ -133,9 +133,9 @@ class PublishLayerDialog(QDialog):
         self._description_input = QPlainTextEdit()
         self._description_input.setFixedHeight(60)
         self._access_combo = QComboBox()
-        self._access_combo.addItem("Private (only you)", "private")
-        self._access_combo.addItem("Org (everyone in your org)", "org")
-        self._access_combo.addItem("Public (anyone with the link)", "public")
+        self._access_combo.addItem("Private", "private")
+        self._access_combo.addItem("Your organization", "org")
+        self._access_combo.addItem("Public", "public")
 
         self._file_button = QPushButton("Choose a file instead...")
         self._file_button.clicked.connect(self._on_pick_file)
