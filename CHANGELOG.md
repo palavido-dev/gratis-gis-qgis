@@ -40,6 +40,11 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Fixed
 
+- **Saving "Sharing..." no longer removes shares you could not see.** The
+  dialog only shows groups you can see, but on Save it unshared every group
+  that was not ticked, including groups the item was shared with that it
+  never listed. It now leaves those alone. Released versions from 1.0.0 have
+  this.
 - **Long folders and searches no longer stop at 200 items.** The
   plugin asked the portal for a page cursor it does not use. It now pages
   by offset, and says so on a last row when a folder is cut short.

@@ -7,6 +7,7 @@ dialog itself is three radios around these answers.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -190,6 +191,56 @@ class TestGroupShareDiff:
             ["a", "b"],
             [],
         )
+
+
+class TestGroupsWithoutABox:
+    """A share with a group the dialog never showed must survive Save."""
+
+    def test_a_hidden_group_is_not_unshared(self, sharing_mod: Any) -> None:
+        to_share, to_unshare = sharing_mod.plan_group_share_changes(
+            ["shown", "hidden"], ["shown"], ["shown"]
+        )
+        assert (to_share, to_unshare) == ([], [])
+
+    def test_unticking_a_shown_group_still_unshares_it(self, sharing_mod: Any) -> None:
+        assert sharing_mod.plan_group_share_changes(
+            ["shown", "hidden"], [], ["shown"]
+        ) == ([], ["shown"])
+
+    def test_no_boxes_at_all_unshares_nothing(self, sharing_mod: Any) -> None:
+        assert sharing_mod.plan_group_share_changes(["a", "b"], [], []) == ([], [])
+
+    def _save(self, sharing_mod: Any, monkeypatch: Any, boxes: list[Any]) -> list[str]:
+        calls: list[str] = []
+        items = SimpleNamespace(
+            update=lambda *a, **k: calls.append("update"),
+            share_with_group=lambda i, g: calls.append(f"share {g}"),
+            unshare_with_group=lambda i, g: calls.append(f"unshare {g}"),
+        )
+        monkeypatch.setattr(sharing_mod, "get_client", lambda _p: SimpleNamespace(items=items))
+        monkeypatch.setattr(
+            sharing_mod, "run_in_task", lambda _d, fn, ok, _e, **_k: (fn(None), ok(None))
+        )
+        monkeypatch.setattr(sharing_mod, "refresh_browser_tree", lambda: None)
+        dlg = sharing_mod.SharingDialog.__new__(sharing_mod.SharingDialog)
+        dlg._profile = object()
+        dlg._item_id = "i"
+        dlg._current = "private"
+        dlg._initial_groups = ["hidden", "shown"]
+        dlg._group_boxes = boxes
+        dlg._chosen = lambda: "org"
+        dlg.accept = lambda: None
+        dlg._on_save()
+        return calls
+
+    def test_saving_keeps_a_hidden_group_share(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        calls = self._save(sharing_mod, monkeypatch, [("shown", TestSharingDialogGroups._Box(True))])
+        assert calls == ["update"]
+
+    def test_saving_when_the_group_list_did_not_load_removes_no_group(
+        self, sharing_mod: Any, monkeypatch: Any
+    ) -> None:
+        assert self._save(sharing_mod, monkeypatch, []) == ["update"]
 
 
 class TestSharingDialogGroups:
