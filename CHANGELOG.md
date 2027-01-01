@@ -23,7 +23,8 @@ for the client library; the QGIS plugin uses its own version line in
   map's layers. If not, it names the layers and asks before sharing them
   (the default is to leave them as they are, with a warning). A map made
   Your organization or Public says which layers would not open for
-  everyone. The wording matches the ArcGIS Pro add-in.
+  everyone. The wording matches the ArcGIS Pro add-in. A check that cannot
+  be done (for example the network drops) stops the publish and says so.
 - **Choose who can see a published map.** The publish map dialog now asks
   for Private, Your organization or Public (it was always Private).
 - **Browse by group.** Each connection in the Browser panel has a Groups

@@ -11,12 +11,16 @@ from typing import Any
 
 import pytest
 
+from gratisgis_client.errors import PortalError
 from gratisgis_qgis.publish.group_share import (
+    already_on_portal_question,
     cannot_open_for_access_text,
     cannot_open_sentence,
     cannot_open_text,
+    check_failed_text,
     closed_layers_for_groups,
     layers_closed_to_everyone,
+    left_as_they_were_text,
     share_closed_layers,
     share_failure_text,
     share_item_with_groups,
@@ -252,13 +256,13 @@ class _Client:
 
         def get(i: str) -> Any:
             if i not in layers:
-                raise RuntimeError("404")
+                raise PortalError("not found", status=404)
             title, access = layers[i]
             return SimpleNamespace(title=title, access=access)
 
         def list_group_shares(i: str) -> list[str]:
             if i not in shares:
-                raise RuntimeError("no answer")
+                raise PortalError("forbidden", status=403)
             return shares[i]
 
         def share_with_group(i: str, g: str) -> None:
@@ -337,3 +341,40 @@ class TestMapOpenedToEveryone:
             "Not done: Anyone on the internet cannot open these layers the map uses"
         )
         assert cannot_open_for_access_text("org", []) == ""
+
+
+class TestPro2516Wording:
+    def test_question_singular_and_plural(self) -> None:
+        one = already_on_portal_question("Crew", ["Roads"])
+        assert one == (
+            "People in Crew cannot open this layer that is already on the portal: Roads.\n\n"
+            "Share it with Crew? If you say No, it stays as it is and the group sees the map without it."
+        )
+        many = already_on_portal_question("Crew", ["a", "b", "c", "d", "e", "f"])
+        assert "these layers that are already on the portal: a, b, c, d, e and 1 more." in many
+        assert "they stay as they are" in many
+
+    def test_no_and_failed_check_lines(self) -> None:
+        assert left_as_they_were_text("Crew", ["Roads"]).startswith(
+            "Left as they were, as you chose: People in Crew cannot open this layer"
+        )
+        assert check_failed_text(["Crew"], "offline.") == (
+            "Could not check whether Crew can open the layers already on the portal "
+            "(offline), so nothing was published."
+        )
+
+    def test_a_network_error_is_a_failed_check_not_a_closed_layer(self) -> None:
+        c = _Client(_LAYERS, {})
+        def boom(_i: str) -> Any:
+            raise OSError("network down")
+        c.items.get = boom
+        with pytest.raises(OSError):
+            closed_layers_for_groups(c, ["a"], ["g1"])
+        with pytest.raises(OSError):
+            layers_closed_to_everyone(c, ["a"], "org")
+
+
+def test_layers_the_person_cannot_see_read_as_not_done_not_as_chosen() -> None:
+    text = cannot_open_text([("g1", ["a layer you cannot open yourself"])], {"g1": "Crew"})
+    assert text.startswith("Not done: People in Crew cannot open this layer the map uses")
+    assert "as you chose" not in text
