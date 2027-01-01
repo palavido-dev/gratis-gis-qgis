@@ -29,7 +29,7 @@ from gratisgis_client.models.item import ItemSummary
 from tests.plugin.conftest import install_qgis_stub
 
 _WIDGETS = [
-    "QComboBox", "QDockWidget", "QHBoxLayout", "QLabel", "QLineEdit",
+    "QCheckBox", "QComboBox", "QDockWidget", "QHBoxLayout", "QLabel", "QLineEdit",
     "QListWidget", "QListWidgetItem", "QMessageBox", "QPushButton",
     "QVBoxLayout", "QWidget",
 ]
@@ -359,6 +359,7 @@ class TestStaleSearchResults:
         dock._connection_combo = SimpleNamespace(currentData=lambda: "demo")
         dock._type_combo = SimpleNamespace(currentIndex=lambda: 0)
         dock._query_input = SimpleNamespace(text=lambda: "parcels")
+        dock._only_mine = SimpleNamespace(isChecked=lambda: False)
         dock._search_btn = SimpleNamespace(setEnabled=lambda _v: None)
         dock._status = SimpleNamespace(
             text="", setText=lambda t: setattr(dock._status, "text", t)
@@ -367,7 +368,7 @@ class TestStaleSearchResults:
         rendered: list[list[Any]] = []
         dock.scheduled = scheduled
         dock.rendered = rendered
-        dock._render_results = rendered.append  # type: ignore[method-assign]
+        dock._render_results = lambda items, truncated=False: rendered.append(items)  # type: ignore[method-assign]
         return dock
 
     def test_a_late_first_search_is_discarded(
@@ -488,3 +489,50 @@ class TestMapDoubleClick:
         dock._on_double_click(row)
         assert launched == [("map-7", "WV overview")]
         assert not resolved, "no leaf resolution task for a map"
+
+
+class TestOnlyMine:
+    def _dock(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch, user_id: str | None
+    ) -> Any:
+        asked: list[dict[str, Any]] = []
+
+        def run(_n: str, fn: Any, _done: Any, _failed: Any, **_kw: Any) -> None:
+            fn(None)
+
+        def fake_list(_p: Any, **k: Any) -> list[Any]:
+            asked.append(k)
+            return []
+
+        monkeypatch.setattr(mod, "run_in_task", run)
+        monkeypatch.setattr(mod, "list_items", fake_list)
+        dock = mod.GratisGISSearchDock.__new__(mod.GratisGISSearchDock)
+        dock._search_seq = 0
+        dock._store = SimpleNamespace(
+            get=lambda _n: SimpleNamespace(is_discovered=True, user_id=user_id)
+        )
+        dock._connection_combo = SimpleNamespace(currentData=lambda: "demo")
+        dock._type_combo = SimpleNamespace(currentIndex=lambda: 0)
+        dock._query_input = SimpleNamespace(text=lambda: "")
+        dock._only_mine = SimpleNamespace(isChecked=lambda: True)
+        dock._search_btn = SimpleNamespace(setEnabled=lambda _v: None)
+        dock._status = SimpleNamespace(text="", setText=lambda t: setattr(dock._status, "text", t))
+        dock._results = SimpleNamespace(clear=lambda: None)
+        dock._render_results = lambda _items, _t=False: None  # type: ignore[method-assign]
+        dock.asked = asked
+        return dock
+
+    def test_only_mine_searches_by_the_signed_in_user(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dock = self._dock(mod, monkeypatch, "user-7")
+        dock._on_search()
+        assert {"types": None, "query": None, "owner_id": "user-7", "limit": 500} in dock.asked
+
+    def test_a_sign_in_that_does_not_say_who_you_are_asks_to_sign_in_again(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dock = self._dock(mod, monkeypatch, None)
+        dock._on_search()
+        assert dock.asked == []
+        assert "Sign in again" in dock._status.text

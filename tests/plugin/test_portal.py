@@ -187,7 +187,14 @@ class TestListItems:
         )
         assert out == [sentinel]
         assert client.list_calls == [
-            {"types": ["map"], "query": "parcels", "owner_id": "u1", "limit": 25}
+            {
+                "types": ["map"],
+                "query": "parcels",
+                "owner_id": "u1",
+                "shared_with_group_id": None,
+                "limit": 25,
+                "offset": 0,
+            }
         ]
 
     def test_default_limit_matches_old_fetch_module(
@@ -196,7 +203,35 @@ class TestListItems:
         profile = profile_factory()
         client = _client_for(profile)
         portal.list_items(profile)
-        assert client.list_calls[0]["limit"] == 200
+        assert client.list_calls[0]["limit"] == portal.PAGE_SIZE
+
+    def test_pages_by_offset_until_a_short_page(
+        self, fake_client_cls: type[_FakeClient], profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(portal, "PAGE_SIZE", 3)
+        profile = profile_factory()
+        client = _client_for(profile)
+        rows = list(range(5))
+        client.items.list = lambda **kw: SimpleNamespace(  # type: ignore[attr-defined]
+            items=rows[kw["offset"] : kw["offset"] + kw["limit"]]
+        )
+        out = portal.list_items(profile)
+        assert list(out) == rows  # type: ignore[comparison-overlap]
+        assert isinstance(out, portal.ItemRows) and out.truncated is False
+
+    def test_stops_at_the_limit_and_says_it_was_cut_short(
+        self, fake_client_cls: type[_FakeClient], profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(portal, "PAGE_SIZE", 3)
+        profile = profile_factory()
+        client = _client_for(profile)
+        rows = list(range(100))
+        client.items.list = lambda **kw: SimpleNamespace(  # type: ignore[attr-defined]
+            items=rows[kw["offset"] : kw["offset"] + kw["limit"]]
+        )
+        out = portal.list_items(profile, limit=5)
+        assert list(out) == [0, 1, 2, 3, 4]  # type: ignore[comparison-overlap]
+        assert out.truncated is True
 
 
 class TestGetItem:
