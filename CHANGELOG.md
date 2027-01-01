@@ -11,6 +11,12 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Share with groups when publishing.** The publish layer dialog and
+  the publish map dialog list the groups you belong to. Tick any to share
+  the new item with them as it is created. If the portal refuses a group,
+  the message says which, and "Sharing..." on the item can try again.
+- **Choose who can see a published map.** The publish map dialog now asks
+  for Private, Your organization or Public (it was always Private).
 - **Browse by group.** Each connection in the Browser panel has a Groups
   folder. It lists the groups you can see, and each group lists the layers,
   maps and basemaps shared with it, in the same type folders as the other
@@ -65,12 +71,6 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
-- **Share with groups when publishing.** The publish layer dialog and
-  the publish map dialog list the groups you belong to. Tick any to share
-  the new item with them as it is created. If the portal refuses a group,
-  the message says which, and "Sharing..." on the item can try again.
-- **Choose who can see a published map.** The publish map dialog now asks
-  for Private, Your organization or Public (it was always Private).
 - **Sync offers to put back a portal id that was cleared.** Blanking a
   row's `_portal_id` (the field calculator, Refactor fields, a paste)
   made Sync delete the portal feature and create it again, losing its
