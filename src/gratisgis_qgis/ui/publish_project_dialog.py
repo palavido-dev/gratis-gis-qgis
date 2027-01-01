@@ -157,6 +157,9 @@ class PublishProjectDialog(QDialog):
         self._bulk_add_button.clicked.connect(self._on_bulk_add_missing)
         self._bulk_add_button.setVisible(False)
 
+        self._update_button = QPushButton("Update an existing map instead...")
+        self._update_button.clicked.connect(self._on_update_existing)
+
         layout = QVBoxLayout()
         layout.addLayout(form)
         layout.addWidget(QLabel("Layers to include in the map (untick to leave out):"))
@@ -166,6 +169,7 @@ class PublishProjectDialog(QDialog):
         )
         layout.addWidget(self._skipped_list, 1)
         layout.addWidget(self._bulk_add_button)
+        layout.addWidget(self._update_button)
         layout.addWidget(self._summary_label)
         layout.addWidget(buttons)
         self.setLayout(layout)
@@ -626,6 +630,20 @@ class PublishProjectDialog(QDialog):
         if profile is None or not profile.is_discovered:
             return None
         return profile
+
+    def _on_update_existing(self) -> None:
+        """Hand the current project layers to the update dialog."""
+        profile = self._current_profile()
+        if profile is None or self._translation is None:
+            QMessageBox.warning(
+                self, "Connection not ready", "Sign in to the connection first."
+            )
+            return
+        from .update_map_dialog import UpdateMapDialog
+
+        data = dict(self._publish_translation().data)
+        if UpdateMapDialog(self, profile, data).exec():
+            self.accept()
 
     def _on_publish(self) -> None:
         profile_name = self._connection_combo.currentData()
