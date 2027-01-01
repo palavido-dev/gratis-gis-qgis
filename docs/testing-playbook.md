@@ -394,8 +394,28 @@ catalog.
    With it off, or with an account that may not restore, the plugin says
    so instead of opening anything.
 
-(Group sharing when publishing, "what uses this" and updating a published
-map land in 1.1.0 too; add a check for each once they are merged.)
+6. **What uses this.** Right-click a data layer, map, tile layer, basemap or
+   service and choose **What uses this...**. A map also names the data
+   collections that follow it (an editor sees that line, a viewer does not).
+7. **Publish to a group.** Needs portal 2.7.0 or later. In the publish layer
+   dialog tick a group and publish: the item appears in the group. Untick
+   everything: nothing is shared. In Publish map choose Private and tick a
+   group: if a layer is private and not shared with that group you are
+   asked first (default No). Try Your organization with a private layer:
+   a "Not done" line explains why.
+8. **Update a map.** Publish map, **Update an existing map instead...**, pick
+   a map you own. Restyle a layer and add a new one: the portal map keeps
+   its old styling and pop-ups and the new layer is on top. Removing a
+   layer that has a field mark, or updating a map that data collections
+   follow, asks first (default No). Edit the map on the portal between
+   opening the dialog and pressing Update: nothing is written and it says
+   so.
+9. **Sharing... keeps what it could not see.** On an item shared with a group
+   you are not in, open Sharing... and save: that share is still there.
+   Re-sharing with a group that had edit permission keeps edit.
+
+The full step-by-step sheet for 2 to 9 is in the project plan folder
+(plan/qgis/parity-test-sheet.md).
 
 ---
 

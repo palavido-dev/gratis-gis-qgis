@@ -34,6 +34,7 @@ from qgis.core import (  # type: ignore[import-not-found]
 )
 from qgis.PyQt.QtCore import Qt, QTimer  # type: ignore[import-not-found]
 from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -55,6 +56,7 @@ from gratisgis_client.endpoints.import_jobs import ImportJob
 
 from ..log import get_logger
 from ..portal import get_client
+from ..publish.group_share import share_failure_text
 from ..publish.raster import validate_raster_upload
 from ..publish.source import (
     PublishChoice,
@@ -70,6 +72,12 @@ from ..publish.vector_pipeline import (
 from ..qgis_compat import resolve_enum
 from ..settings import ConnectionStore
 from ..tasks import format_error, run_in_task
+from .group_picker import (
+    chosen_group_ids,
+    fill_group_box,
+    load_groups,
+    make_group_box,
+)
 from .publish_raster_dialog import run_raster_pipeline
 
 if TYPE_CHECKING:
@@ -147,6 +155,14 @@ class PublishLayerDialog(QDialog):
         form.addRow("Title:", self._title_input)
         form.addRow("Description:", self._description_input)
         form.addRow("Access:", self._access_combo)
+        self._wanted_groups: list[str] = []
+        self._group_boxes: list[tuple[str, QCheckBox]] = []
+        self._group_names: dict[str, str] = {}
+        self._share_failed: tuple[str, ...] = ()
+        self._group_box, self._group_layout = make_group_box(self)
+        form.addRow("", self._group_box)
+        self._connection_combo.currentIndexChanged.connect(self._reload_groups)
+        self._reload_groups()
 
         # ----- Validation surface -----
         self._issues_list = QListWidget()
@@ -263,6 +279,26 @@ class PublishLayerDialog(QDialog):
             userData=len(self._choices) - 1,
         )
         self._layer_combo.setCurrentIndex(self._layer_combo.count() - 1)
+
+    def _reload_groups(self) -> None:
+        """Offer the groups of the chosen portal, once it has answered."""
+        name = self._connection_combo.currentData()
+        profile = self._store.get(name) if name else None
+        if profile is None or not profile.is_discovered:
+            fill_group_box(
+                self._group_box, self._group_layout, [], self._group_boxes
+            )
+            return
+
+        def show(groups: list[tuple[str, str]]) -> None:
+            if self._closed:
+                return
+            self._group_names = dict(groups)
+            fill_group_box(
+                self._group_box, self._group_layout, groups, self._group_boxes
+            )
+
+        load_groups(profile, show)
 
     def _populate_connection_combo(self) -> None:
         for name in self._store.list_names():
@@ -415,6 +451,7 @@ class PublishLayerDialog(QDialog):
         title = self._title_input.text().strip() or layer.name()
         description = self._description_input.toPlainText().strip() or None
         access = self._access_combo.currentData() or "private"
+        self._wanted_groups = chosen_group_ids(self._group_boxes)
 
         profile = self._store.get(profile_name)
         if profile is None or not profile.is_discovered:
@@ -488,6 +525,7 @@ class PublishLayerDialog(QDialog):
         self._progress_label.setText("Uploading to portal...")
         cleanup_notes: list[str] = []
         title = self._title_input.text().strip() or choice.label
+        groups = chosen_group_ids(self._group_boxes)
 
         def pipeline(handle):
             return run_raster_pipeline(
@@ -499,6 +537,7 @@ class PublishLayerDialog(QDialog):
                 title=title,
                 description=self._description_input.toPlainText().strip() or None,
                 access=self._access_combo.currentData() or "private",
+                group_ids=groups,
                 needs_server_conversion=not path.lower().endswith(".pmtiles"),
                 cleanup_notes=cleanup_notes,
             )
@@ -521,7 +560,8 @@ class PublishLayerDialog(QDialog):
                 self,
                 "Published",
                 f"Layer published successfully.\n\nItem id: {outcome.item_id}\n\n"
-                "Conversion runs on the portal and may take a few minutes.",
+                "Conversion runs on the portal and may take a few minutes."
+                + self._share_note(outcome.share_failed),
             )
             self.accept()
 
@@ -568,6 +608,7 @@ class PublishLayerDialog(QDialog):
         # orphan cleanup; read by the error callback so the user
         # hears what happened to the half-created item either way.
         cleanup_notes: list[str] = []
+        groups = list(self._wanted_groups)
 
         def pipeline(handle):
             return run_vector_pipeline(
@@ -578,9 +619,11 @@ class PublishLayerDialog(QDialog):
                 description=description,
                 access=access,
                 cleanup_notes=cleanup_notes,
+                group_ids=groups,
             )
 
         def done(outcome) -> None:
+            self._share_failed = outcome.share_failed
             self._current_item_id = outcome.item_id
             self._current_layer_id = outcome.layer_id
             self._current_profile_name = profile_name
@@ -716,6 +759,12 @@ class PublishLayerDialog(QDialog):
                 f"{job.processed_features} / {job.total_features}"
             )
 
+    def _share_note(self, failed: tuple[str, ...] | None = None) -> str:
+        text = share_failure_text(
+            self._share_failed if failed is None else failed, self._group_names
+        )
+        return f"\n\n{text}" if text else ""
+
     def _on_job_finished(self, job: ImportJob) -> None:
         if job.status == "succeeded":
             QMessageBox.information(
@@ -723,7 +772,8 @@ class PublishLayerDialog(QDialog):
                 "Published",
                 f"Layer published successfully.\n\n"
                 f"Inserted: {job.inserted_features}\n"
-                f"Item id: {self._current_item_id}",
+                f"Item id: {self._current_item_id}"
+                + self._share_note(),
             )
             self.accept()
             return

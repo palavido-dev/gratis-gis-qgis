@@ -13,6 +13,29 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Update a map that is already on the portal.** In Publish map, choose
+  "Update an existing map instead..." and pick one of your maps. Layers
+  already on it keep their styling, pop-ups, labels and field marks; layers
+  new to the project are added at the top without a field mark; nothing is
+  taken out unless you tick it. Before writing, the portal is asked which
+  data collections follow the map (you are asked first if any do), and the
+  write is refused if the map changed on the portal since it was read.
+- **What uses this.** Right-click a data layer, map, tile layer, basemap
+  or service and choose "What uses this..." to see the items that use it.
+  For a map it also names the data collections that follow it. A lookup
+  that fails says so; it never reads as "nothing uses it".
+- **Share with groups when publishing.** The publish layer dialog and
+  the publish map dialog list the groups you belong to. Tick any to share
+  the new item with them as it is created. If the portal refuses a group,
+  the message says which, and "Sharing..." on the item can try again.
+  Publishing a map to groups first checks whether each group can open the
+  map's layers. If not, it names the layers and asks before sharing them
+  (the default is to leave them as they are, with a warning). A map made
+  Your organization or Public says which layers would not open for
+  everyone. The wording matches the ArcGIS Pro add-in. A check that cannot
+  be done (for example the network drops) stops the publish and says so.
+- **Choose who can see a published map.** The publish map dialog now asks
+  for Private, Your organization or Public (it was always Private).
 - **Browse by group.** Each connection in the Browser panel has a Groups
   folder. It lists the groups you can see, and each group lists the layers,
   maps and basemaps shared with it, in the same type folders as the other
@@ -56,6 +79,16 @@ for the client library; the QGIS plugin uses its own version line in
   tells you to sign in again (or shows "Token refresh failed: HTTP 400" on
   every Browser folder); it says the portal could not be reached. A failed
   refresh now writes the reason the sign-in service gave to the plugin log.
+- **Sharing with a group again no longer lowers an edit share to view.**
+  Every group share was sent as "view", which replaced a group's existing
+  edit permission. The plugin now leaves the permission out, so an
+  existing share keeps its tier and a new one is view. This needs portal
+  2.7.0 or later; on older portals an omitted permission still writes view.
+- **Saving "Sharing..." no longer removes shares you could not see.** The
+  dialog only shows groups you can see, but on Save it unshared every group
+  that was not ticked, including groups the item was shared with that it
+  never listed. It now leaves those alone. Released versions from 1.0.0 have
+  this.
 - **Long folders and searches no longer stop at 200 items.** The
   plugin asked the portal for a page cursor it does not use. It now pages
   by offset, and says so on a last row when a folder is cut short.

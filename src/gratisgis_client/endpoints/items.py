@@ -104,6 +104,12 @@ class ItemsEndpoint:
         body = self._http.request_json("GET", f"/items/{item_id}")
         return Item.from_api(body)
 
+    def get_raw(self, item_id: str) -> dict[str, Any]:
+        """The item exactly as the portal sent it (``data`` and the
+        ``updatedAt`` string untouched), for a read-modify-write."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}")
+        return body if isinstance(body, dict) else {}
+
     def can_edit(self, item_id: str) -> bool | None:
         """Whether the signed-in user may edit this item's data.
 
@@ -158,8 +164,14 @@ class ItemsEndpoint:
         tags: builtins.list[str] | None = None,
         data: dict[str, Any] | None = None,
         access: ItemSharingScope | None = None,
+        expected_updated_at: str | None = None,
     ) -> Item:
-        """Partial update of item fields."""
+        """Partial update of item fields.
+
+        ``expected_updated_at`` (the ``updatedAt`` read earlier) makes the
+        portal answer 409 when the item changed since, instead of the
+        last write silently winning.
+        """
         patch: dict[str, Any] = {}
         if title is not None:
             patch["title"] = title
@@ -171,8 +183,28 @@ class ItemsEndpoint:
             patch["data"] = data
         if access is not None:
             patch["access"] = access
+        if expected_updated_at is not None:
+            patch["expectedUpdatedAt"] = expected_updated_at
         body = self._http.request_json("PATCH", f"/items/{item_id}", json=patch)
         return Item.from_api(body)
+
+    def dependents(self, item_id: str) -> builtins.list[dict[str, Any]]:
+        """Items that use this one (GET /items/ID/dependents), limited to
+        what the caller may open. Rows carry id, type, title, access."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}/dependents")
+        return [r for r in body if isinstance(r, dict)] if isinstance(body, list) else []
+
+    def collection_use(self, item_id: str) -> dict[str, Any]:
+        """Data collections that follow this map (GET /items/ID/collection-use):
+        ``{"count": n, "collections": [{"id", "title"}]}``. Editors only."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}/collection-use")
+        return body if isinstance(body, dict) else {}
+
+    def dependencies(self, item_id: str) -> builtins.list[dict[str, Any]]:
+        """Items this item uses, e.g. the data layers of a map
+        (GET /items/ID/dependencies). Rows carry id, type, title, access."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}/dependencies")
+        return [r for r in body if isinstance(r, dict)] if isinstance(body, list) else []
 
     def list_group_shares(self, item_id: str) -> builtins.list[str]:
         """Group ids this item is currently shared with.
@@ -196,22 +228,21 @@ class ItemsEndpoint:
         return out
 
     def share_with_group(
-        self, item_id: str, group_id: str, *, permission: str = "view"
+        self, item_id: str, group_id: str, *, permission: str | None = None
     ) -> None:
         """Grant a group access to an item.
 
         The portal upserts, so re-sharing an already-shared group is
         safe, and the portal is the enforcer of who may share at all.
+
+        ``permission`` is sent only when given. Left out, a new share is
+        view and an existing one keeps its tier, so sharing again never
+        lowers an edit share to view.
         """
-        self._http.request_json(
-            "POST",
-            f"/items/{item_id}/share",
-            json={
-                "principalType": "group",
-                "principalId": group_id,
-                "permission": permission,
-            },
-        )
+        body: dict[str, str] = {"principalType": "group", "principalId": group_id}
+        if permission is not None:
+            body["permission"] = permission
+        self._http.request_json("POST", f"/items/{item_id}/share", json=body)
 
     def unshare_with_group(self, item_id: str, group_id: str) -> None:
         self._http.request_json(
