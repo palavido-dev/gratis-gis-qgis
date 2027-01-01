@@ -11,6 +11,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **What uses this.** Right-click a data layer, map, tile layer, basemap
+  or service and choose "What uses this..." to see the items that use it.
+  For a map it also names the data collections that follow it. A lookup
+  that fails says so; it never reads as "nothing uses it".
 - **Share with groups when publishing.** The publish layer dialog and
   the publish map dialog list the groups you belong to. Tick any to share
   the new item with them as it is created. If the portal refuses a group,

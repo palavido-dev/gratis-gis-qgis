@@ -174,6 +174,18 @@ class ItemsEndpoint:
         body = self._http.request_json("PATCH", f"/items/{item_id}", json=patch)
         return Item.from_api(body)
 
+    def dependents(self, item_id: str) -> builtins.list[dict[str, Any]]:
+        """Items that use this one (GET /items/ID/dependents), limited to
+        what the caller may open. Rows carry id, type, title, access."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}/dependents")
+        return [r for r in body if isinstance(r, dict)] if isinstance(body, list) else []
+
+    def collection_use(self, item_id: str) -> dict[str, Any]:
+        """Data collections that follow this map (GET /items/ID/collection-use):
+        ``{"count": n, "collections": [{"id", "title"}]}``. Editors only."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}/collection-use")
+        return body if isinstance(body, dict) else {}
+
     def dependencies(self, item_id: str) -> builtins.list[dict[str, Any]]:
         """Items this item uses, e.g. the data layers of a map
         (GET /items/ID/dependencies). Rows carry id, type, title, access."""
