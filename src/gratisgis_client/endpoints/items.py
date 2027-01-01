@@ -104,6 +104,12 @@ class ItemsEndpoint:
         body = self._http.request_json("GET", f"/items/{item_id}")
         return Item.from_api(body)
 
+    def get_raw(self, item_id: str) -> dict[str, Any]:
+        """The item exactly as the portal sent it (``data`` and the
+        ``updatedAt`` string untouched), for a read-modify-write."""
+        body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}")
+        return body if isinstance(body, dict) else {}
+
     def can_edit(self, item_id: str) -> bool | None:
         """Whether the signed-in user may edit this item's data.
 

@@ -2,17 +2,22 @@
 """Updating a published map: what is kept, added and taken out."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from gratisgis_client.errors import PortalError
 from gratisgis_qgis.publish.map_update import (
     MapMerge,
+    UpdateRefused,
     collections_question,
     collections_unchecked,
     merge_map,
+    read_for_update,
     removal_candidates,
     stored_layers,
+    write_update,
 )
 
 
@@ -43,7 +48,8 @@ class TestMerge:
         m = merge_map(STORED, project)
         kept = next(e for e in m.data["layers"] if e["id"] == "s1")
         assert kept == STORED["layers"][0]
-        assert kept["style"] == {"color": "#ff0000"} and kept["interactions"]["editingEnabled"] is True
+        assert kept["style"] == {"color": "#ff0000"}
+        assert kept["interactions"]["editingEnabled"] is True  # type: ignore[index]
         assert m.kept == ["Parcels"]
 
     def test_new_layers_go_on_top_with_the_mark_off(self) -> None:
@@ -103,3 +109,60 @@ class TestCandidatesAndText:
         assert collections_unchecked("offline.") == (
             "Data collections that use this map could not be checked (offline), so nothing was changed."
         )
+
+
+def _client(body: Any, use: Any = None, update: Any = None) -> SimpleNamespace:
+    def collection_use(_i: str) -> Any:
+        if isinstance(use, Exception):
+            raise use
+        return use if use is not None else {"count": 0, "collections": []}
+
+    def do_update(_i: str, **kw: Any) -> None:
+        if isinstance(update, Exception):
+            raise update
+        writes.append(kw)
+
+    writes: list[dict[str, Any]] = []
+    client = SimpleNamespace(
+        items=SimpleNamespace(
+            get_raw=lambda _i: body, collection_use=collection_use, update=do_update
+        )
+    )
+    client.writes = writes  # type: ignore[attr-defined]
+    return client
+
+
+_BODY = {"title": "Crew map", "updatedAt": "2027-01-01T10:00:00.123Z", "data": STORED}
+
+
+class TestReadAndWrite:
+    def test_reads_the_map_its_time_and_who_follows_it(self) -> None:
+        use = {"count": 2, "collections": [{"id": "a", "title": "Pumps"}]}
+        r = read_for_update(_client(_BODY, use), "m")
+        assert r.updated_at == "2027-01-01T10:00:00.123Z"
+        assert (r.collection_count, r.collection_titles) == (2, ["Pumps"])
+
+    def test_stops_when_the_collection_lookup_fails(self) -> None:
+        with pytest.raises(UpdateRefused, match="could not be checked"):
+            read_for_update(_client(_BODY, RuntimeError("403 forbidden")), "m")
+
+    def test_stops_without_a_layer_list_or_an_updated_time(self) -> None:
+        with pytest.raises(UpdateRefused, match="no layer list"):
+            read_for_update(_client({"updatedAt": "x", "data": {}}), "m")
+        with pytest.raises(UpdateRefused, match="did not say when"):
+            read_for_update(_client({"data": STORED}), "m")
+
+    def test_write_sends_the_time_it_read(self) -> None:
+        c = _client(_BODY)
+        write_update(c, "m", {"layers": []}, "T")
+        assert c.writes == [{"data": {"layers": []}, "expected_updated_at": "T"}]  # type: ignore[attr-defined]
+
+    def test_a_409_says_the_map_changed_and_nothing_was_written(self) -> None:
+        c = _client(_BODY, update=PortalError("conflict", status=409))
+        with pytest.raises(UpdateRefused, match="changed on the portal after it was read"):
+            write_update(c, "m", {}, "T")
+
+    def test_other_errors_pass_through(self) -> None:
+        c = _client(_BODY, update=PortalError("boom", status=500))
+        with pytest.raises(PortalError):
+            write_update(c, "m", {}, "T")

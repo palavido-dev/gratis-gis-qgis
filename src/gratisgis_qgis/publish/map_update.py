@@ -15,6 +15,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from gratisgis_client.errors import PortalError
+
 # Texts shared with the ArcGIS Pro add-in.
 NO_LAYER_LIST = (
     "The map on the portal has no layer list the plugin can read, "
@@ -172,3 +174,57 @@ def merge_map(
             result.left_in_place.append(_title(entry))
     result.data["layers"] = final
     return result
+
+
+class UpdateRefused(Exception):
+    """Nothing was written; the message says why, in words to show."""
+
+
+@dataclass
+class UpdateReading:
+    title: str
+    data: dict[str, Any]
+    updated_at: str
+    collection_count: int
+    collection_titles: list[str]
+
+
+def read_for_update(client: Any, item_id: str) -> UpdateReading:
+    """Read the stored map and ask who follows it, before anything is
+    written. Any gap stops the update: no layer list, no updated time,
+    or a collection lookup that did not answer (never read as "none")."""
+    body = client.items.get_raw(item_id)
+    data = body.get("data")
+    if not isinstance(data, dict) or stored_layers(data) is None:
+        raise UpdateRefused(NO_LAYER_LIST)
+    updated_at = body.get("updatedAt")
+    if not isinstance(updated_at, str) or not updated_at:
+        raise UpdateRefused(NO_UPDATED_TIME)
+    try:
+        use = client.items.collection_use(item_id)
+    except Exception as exc:
+        raise UpdateRefused(collections_unchecked(str(exc))) from exc
+    rows = use.get("collections") if isinstance(use, dict) else None
+    titles = [
+        str(r.get("title") or r.get("id"))
+        for r in (rows if isinstance(rows, list) else [])
+        if isinstance(r, dict)
+    ]
+    count = use.get("count") if isinstance(use, dict) else None
+    return UpdateReading(
+        title=str(body.get("title") or "this map"),
+        data=data,
+        updated_at=updated_at,
+        collection_count=count if isinstance(count, int) else len(titles),
+        collection_titles=titles,
+    )
+
+
+def write_update(client: Any, item_id: str, data: dict[str, Any], updated_at: str) -> None:
+    """Write the merged map, but only if it is still the one that was read."""
+    try:
+        client.items.update(item_id, data=data, expected_updated_at=updated_at)
+    except PortalError as exc:
+        if exc.status == 409:
+            raise UpdateRefused(CHANGED_ON_PORTAL) from exc
+        raise
