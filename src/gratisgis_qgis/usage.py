@@ -64,7 +64,7 @@ def fetch_usage(client: Any, item_id: str, item_type: str, describe_error: Any) 
             # Only editors may ask which collections follow a map; for
             # anyone else that line is left out rather than shown as a
             # failure on every map.
-            if "403" not in str(exc) and getattr(exc, "status", None) != 403:
+            if getattr(exc, "status", None) != 403:
                 usage.collections_error = describe_error(exc)
             else:
                 usage.collections_hidden = True

@@ -31,7 +31,7 @@ def _entry(eid: str, item: str, title: str, mark: bool = False, **extra: Any) ->
     }
 
 
-STORED = {
+STORED: dict[str, Any] = {
     "center": [1, 2],
     "zoom": 9,
     "basemap": "streets",
@@ -49,7 +49,7 @@ class TestMerge:
         kept = next(e for e in m.data["layers"] if e["id"] == "s1")
         assert kept == STORED["layers"][0]
         assert kept["style"] == {"color": "#ff0000"}
-        assert kept["interactions"]["editingEnabled"] is True  # type: ignore[index]
+        assert kept["interactions"]["editingEnabled"] is True
         assert m.kept == ["Parcels"]
 
     def test_new_layers_go_on_top_with_the_mark_off(self) -> None:

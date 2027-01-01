@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from gratisgis_client.errors import PortalError
 from gratisgis_qgis.usage import Usage, fetch_usage, usage_text
 
 
@@ -69,7 +70,7 @@ class TestUsageText:
 
 class TestReviewFixes:
     def test_a_viewer_who_may_not_ask_about_collections_sees_no_failure(self) -> None:
-        u = fetch_usage(_client([], RuntimeError("HTTP 403: Forbidden")), "m", "map", _err)
+        u = fetch_usage(_client([], PortalError("Forbidden", status=403)), "m", "map", _err)
         assert u.collections_hidden and u.collections_error is None
         assert "could not be checked" not in usage_text("M", u)
 

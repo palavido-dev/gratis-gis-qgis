@@ -11,6 +11,13 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Update a map that is already on the portal.** In Publish map, choose
+  "Update an existing map instead..." and pick one of your maps. Layers
+  already on it keep their styling, pop-ups, labels and field marks; layers
+  new to the project are added at the top without a field mark; nothing is
+  taken out unless you tick it. Before writing, the portal is asked which
+  data collections follow the map (you are asked first if any do), and the
+  write is refused if the map changed on the portal since it was read.
 - **What uses this.** Right-click a data layer, map, tile layer, basemap
   or service and choose "What uses this..." to see the items that use it.
   For a map it also names the data collections that follow it. A lookup
