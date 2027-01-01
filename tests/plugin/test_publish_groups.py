@@ -372,3 +372,9 @@ class TestPro2516Wording:
             closed_layers_for_groups(c, ["a"], ["g1"])
         with pytest.raises(OSError):
             layers_closed_to_everyone(c, ["a"], "org")
+
+
+def test_layers_the_person_cannot_see_read_as_not_done_not_as_chosen() -> None:
+    text = cannot_open_text([("g1", ["a layer you cannot open yourself"])], {"g1": "Crew"})
+    assert text.startswith("Not done: People in Crew cannot open this layer the map uses")
+    assert "as you chose" not in text

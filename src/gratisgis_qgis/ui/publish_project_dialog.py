@@ -669,6 +669,7 @@ class PublishProjectDialog(QDialog):
                 return
             chosen: dict[str, list[tuple[str, str]]] = {}
             unopened: list[tuple[str, list[str]]] = []
+            cannot_see: list[tuple[str, list[str]]] = []
             for group, layers in closed.items():
                 name = self._group_names.get(group, group)
                 # A layer this person cannot even see cannot be shared by
@@ -687,12 +688,15 @@ class PublishProjectDialog(QDialog):
                     else:
                         unopened.append((group, [t for _i, t in askable]))
                 if len(askable) != len(layers):
-                    unopened.append((group, [t for _i, t in layers if t == CANNOT_SEE]))
+                    # Not asked about (this person cannot see them, so
+                    # cannot share them): warned about, not "chosen".
+                    cannot_see.append((group, [t for _i, t in layers if t == CANNOT_SEE]))
             self._summary_label.setText("Creating map item on the portal...")
             self._create_map(
                 profile, title, description, data, access, group_ids, chosen, unopened,
                 layer_item_ids,
                 check_note,
+                cannot_see,
             )
 
         if not (group_ids and layer_item_ids):
@@ -733,10 +737,14 @@ class PublishProjectDialog(QDialog):
         unopened: list[tuple[str, list[str]]],
         layer_item_ids: list[str],
         check_note: str = "",
+        cannot_see: list[tuple[str, list[str]]] | None = None,
     ) -> None:
         share_failed: list[str] = []
         not_done: list[tuple[str, list[str]]] = []
         access_lines: list[str] = [check_note] if check_note else []
+        not_done_always = cannot_open_text(cannot_see or [], self._group_names)
+        if not_done_always:
+            access_lines.append(not_done_always)
 
         def create(_handle) -> ItemSummary:
             client = get_client(profile)
