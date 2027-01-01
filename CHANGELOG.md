@@ -25,6 +25,13 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Fixed
 
+- **Long folders and searches no longer stop at 200 items.** The
+  plugin asked the portal for a page cursor it does not use. It now pages
+  by offset, and says so on a last row when a folder is cut short.
+- **Groups lists only your groups.** It also showed every organization
+  and public group you are not in.
+- **Search results clear when connections change**, so a signed-out
+  portal's results no longer stay listed.
 - **A published map keeps its camera.** The map's center and zoom were
   written inside a `view` block that the portal does not read, so a
   map published from QGIS opened at the portal's world default. They

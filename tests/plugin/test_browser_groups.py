@@ -43,9 +43,12 @@ class TestGroupsNode:
     def test_each_group_the_caller_can_see_becomes_a_folder(
         self, signed_in: ModuleType, profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        profile = profile_factory()
+        profile = profile_factory(user_id="u1")
         client = SimpleNamespace(
-            groups=SimpleNamespace(list=lambda: [GroupSummary("g2", "Roads"), GroupSummary("g1", "Assessors")])
+            groups=SimpleNamespace(
+                list=lambda: [GroupSummary("g2", "Roads"), GroupSummary("g1", "Assessors"), GroupSummary("g9", "Public club")],
+                my_group_ids=lambda _u: {"g1", "g2"},
+            )
         )
         monkeypatch.setattr(signed_in, "get_client", lambda _p: client)
         node = signed_in.GroupsItem(None, _Store({profile.name: profile}), profile.name)
@@ -56,11 +59,24 @@ class TestGroupsNode:
     def test_no_groups_says_so(
         self, signed_in: ModuleType, profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        profile = profile_factory()
-        client = SimpleNamespace(groups=SimpleNamespace(list=lambda: []))
+        profile = profile_factory(user_id="u1")
+        client = SimpleNamespace(groups=SimpleNamespace(list=lambda: [], my_group_ids=lambda _u: set()))
         monkeypatch.setattr(signed_in, "get_client", lambda _p: client)
         node = signed_in.GroupsItem(None, _Store({profile.name: profile}), profile.name)
         assert _texts(node.createChildren()) == ["You are not in any groups."]
+
+    def test_a_sign_in_without_a_user_id_asks_to_sign_in_again(
+        self, signed_in: ModuleType, profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        profile = profile_factory(user_id="")
+        node = signed_in.GroupsItem(None, _Store({profile.name: profile}), profile.name)
+        assert "Sign in again to see your groups" in _texts(node.createChildren())[0]
+
+    def test_a_cut_short_list_gets_a_last_row(
+        self, signed_in: ModuleType, profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert signed_in._truncation_row(None, False) == []
+        assert "Showing the first" in _texts(signed_in._truncation_row(None, True))[0]
 
     def test_signed_out_reads_as_a_state_not_an_error(
         self, items_mod: ModuleType, profile_factory: ProfileFactory  # noqa: F811
@@ -71,12 +87,12 @@ class TestGroupsNode:
     def test_a_failed_load_is_a_row_not_a_crash(
         self, signed_in: ModuleType, profile_factory: ProfileFactory, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        profile = profile_factory()
+        profile = profile_factory(user_id="u1")
 
         def boom() -> list[GroupSummary]:
             raise RuntimeError("down")
 
-        monkeypatch.setattr(signed_in, "get_client", lambda _p: SimpleNamespace(groups=SimpleNamespace(list=boom)))
+        monkeypatch.setattr(signed_in, "get_client", lambda _p: SimpleNamespace(groups=SimpleNamespace(list=boom, my_group_ids=lambda _u: {"g1"})))
         node = signed_in.GroupsItem(None, _Store({profile.name: profile}), profile.name)
         assert _texts(node.createChildren()) == ["Failed to load: down"]
 
@@ -234,3 +250,38 @@ class TestClientCalls:
         assert ItemsEndpoint(SimpleNamespace(request_json=lambda *a, **k: {"available": True})).restore_available("i", "l")  # type: ignore[arg-type]
         assert not ItemsEndpoint(SimpleNamespace(request_json=lambda *a, **k: {"available": False})).restore_available("i", "l")  # type: ignore[arg-type]
         assert not ItemsEndpoint(SimpleNamespace(request_json=lambda *a, **k: None)).restore_available("i", "l")  # type: ignore[arg-type]
+
+
+class TestPagingAndEscaping:
+    def test_my_group_ids_reads_the_user_row(self) -> None:
+        from gratisgis_client.endpoints.groups import GroupsEndpoint
+
+        http = SimpleNamespace(
+            request_json=lambda m, p, params=None: [{"groupIds": ["a", "b"]}]
+        )
+        assert GroupsEndpoint(http).my_group_ids("u1") == {"a", "b"}  # type: ignore[arg-type]
+
+    def test_the_restore_check_escapes_its_ids(self) -> None:
+        from gratisgis_client.endpoints.items import ItemsEndpoint
+
+        seen: list[str] = []
+        def call(_m: str, path: str, **_kw: Any) -> dict[str, bool]:
+            seen.append(path)
+            return {"available": True}
+
+        http = SimpleNamespace(request_json=call)
+        ItemsEndpoint(http).restore_available("i/1", "pump stations")  # type: ignore[arg-type]
+        assert seen == ["/items/i%2F1/layers/pump%20stations/restore/available"]
+
+    def test_the_list_sends_an_offset_not_a_cursor(self) -> None:
+        from gratisgis_client.endpoints.items import ItemsEndpoint
+
+        seen: list[dict[str, Any]] = []
+
+        def call(_m: str, _path: str, params: dict[str, Any] | None = None, **_kw: Any) -> list[Any]:
+            seen.append(params or {})
+            return []
+
+        http = SimpleNamespace(request_json=call)
+        ItemsEndpoint(http).list(limit=10, offset=20)  # type: ignore[arg-type]
+        assert seen[0]["offset"] == 20 and "cursor" not in seen[0]

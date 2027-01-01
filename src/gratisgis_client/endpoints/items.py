@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from gratisgis_client.models.item import (
     Item,
@@ -39,6 +40,7 @@ class ItemsEndpoint:
         query: str | None = None,
         limit: int = 50,
         cursor: str | None = None,
+        offset: int = 0,
     ) -> ItemList:
         """List items the caller can see.
 
@@ -61,6 +63,9 @@ class ItemsEndpoint:
             params["q"] = query
         if cursor:
             params["cursor"] = cursor
+        if offset:
+            # The portal pages by offset; ``cursor`` is ignored by it.
+            params["offset"] = offset
         body = self._http.request_json("GET", "/items", params=params)
         # Portal returns either a bare array or a paginated object.
         # Normalize both into ItemList so callers don't have to care.
@@ -88,7 +93,9 @@ class ItemsEndpoint:
         administrator; both raise ``PortalError`` with that status.
         """
         body = self._http.request_json(
-            "GET", f"/items/{item_id}/layers/{layer_id}/restore/available"
+            "GET",
+            f"/items/{quote(item_id, safe='')}/layers/{quote(layer_id, safe='')}"
+            "/restore/available",
         )
         return isinstance(body, dict) and body.get("available") is True
 

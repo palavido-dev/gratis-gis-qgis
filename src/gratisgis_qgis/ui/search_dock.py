@@ -52,6 +52,9 @@ if TYPE_CHECKING:
 
 _log = get_logger(__name__)
 
+SEARCH_LIMIT = 500
+"""Search shows this many rows at most; the rest need a narrower search."""
+
 
 # The user-facing type filter. None means "any (QGIS-consumable)
 # type". Restricted to types we actually display -- the search
@@ -147,6 +150,10 @@ class GratisGISSearchDock(QDockWidget):
         without restarting the plugin.
         """
         self._reload_connections()
+        # Whatever was listed came from a sign-in that may be gone now.
+        self._search_seq += 1
+        self._results.clear()
+        self._status.setText("")
 
     # ----- Internals -----
 
@@ -211,13 +218,14 @@ class GratisGISSearchDock(QDockWidget):
                 types=[type_filter] if type_filter else None,
                 query=query,
                 owner_id=owner_id,
+                limit=SEARCH_LIMIT,
             )
 
         def done(items: list[ItemSummary]) -> None:
             if seq != self._search_seq:
                 return
             self._search_btn.setEnabled(True)
-            self._render_results(items)
+            self._render_results(items, bool(getattr(items, "truncated", False)))
 
         def failed(exc: BaseException) -> None:
             if seq != self._search_seq:
@@ -228,7 +236,7 @@ class GratisGISSearchDock(QDockWidget):
 
         run_in_task("GratisGIS search", fetch, done, failed, cancelable=False)
 
-    def _render_results(self, items: list[ItemSummary]) -> None:
+    def _render_results(self, items: list[ItemSummary], truncated: bool = False) -> None:
         # Trim to types QGIS can actually consume so the result
         # list doesn't show items (forms, dashboards, web apps,
         # themes, templates, pick lists, boundaries) the user has
@@ -240,7 +248,12 @@ class GratisGISSearchDock(QDockWidget):
             row.setData(Qt.ItemDataRole.UserRole, it.to_api_dict())
             row.setToolTip(_format_tooltip(it))
             self._results.addItem(row)
-        self._status.setText(f"{len(items)} result(s).")
+        note = (
+            f" Showing the first {SEARCH_LIMIT}; narrow the search to see others."
+            if truncated
+            else ""
+        )
+        self._status.setText(f"{len(items)} result(s).{note}")
 
     def _on_double_click(self, item: QListWidgetItem) -> None:
         """Add the picked item to the canvas the same way the tree does.

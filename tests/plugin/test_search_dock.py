@@ -368,7 +368,7 @@ class TestStaleSearchResults:
         rendered: list[list[Any]] = []
         dock.scheduled = scheduled
         dock.rendered = rendered
-        dock._render_results = rendered.append  # type: ignore[method-assign]
+        dock._render_results = lambda items, truncated=False: rendered.append(items)  # type: ignore[method-assign]
         return dock
 
     def test_a_late_first_search_is_discarded(
@@ -518,7 +518,7 @@ class TestOnlyMine:
         dock._search_btn = SimpleNamespace(setEnabled=lambda _v: None)
         dock._status = SimpleNamespace(text="", setText=lambda t: setattr(dock._status, "text", t))
         dock._results = SimpleNamespace(clear=lambda: None)
-        dock._render_results = lambda _items: None  # type: ignore[method-assign]
+        dock._render_results = lambda _items, _t=False: None  # type: ignore[method-assign]
         dock.asked = asked
         return dock
 
@@ -527,7 +527,7 @@ class TestOnlyMine:
     ) -> None:
         dock = self._dock(mod, monkeypatch, "user-7")
         dock._on_search()
-        assert {"types": None, "query": None, "owner_id": "user-7"} in dock.asked
+        assert {"types": None, "query": None, "owner_id": "user-7", "limit": 500} in dock.asked
 
     def test_a_sign_in_that_does_not_say_who_you_are_asks_to_sign_in_again(
         self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch

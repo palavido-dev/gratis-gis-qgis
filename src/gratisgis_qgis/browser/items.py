@@ -6,7 +6,7 @@ The tree shape:
     GratisGIS                        (RootItem)
     +-- <connection-name>            (ConnectionItem)
         +-- My Content               (BucketItem, kind="mine")
-        +-- Shared with Me           (BucketItem, kind="shared")
+        +-- Shared with me           (BucketItem, kind="shared")
         +-- Org Content              (BucketItem, kind="org")
         +-- Public                   (BucketItem, kind="public")
             +-- <data_layer item>    (DataLayerItem)
@@ -44,7 +44,7 @@ from gratisgis_client.models.item import ItemSummary
 
 from ..auth_bridge import stored_session_state
 from ..log import get_logger
-from ..portal import get_client, get_item, list_items
+from ..portal import MAX_ITEMS, get_client, get_item, list_items
 from ..qgis_compat import resolve_enum
 from ..settings import ConnectionProfile, ConnectionStore
 from .buckets import (
@@ -171,7 +171,7 @@ _LAYER_TYPE_VECTOR_TILE = resolve_enum(
 # stay here next to the rest of the tree rendering.
 _BUCKET_LABELS = {
     BucketKind.MINE: "My Content",
-    BucketKind.SHARED: "Shared with Me",
+    BucketKind.SHARED: "Shared with me",
     BucketKind.ORG: "Org Content",
     BucketKind.PUBLIC: "Public",
 }
@@ -550,7 +550,7 @@ class BucketItem(QgsDataCollectionItem):
         # server-side, so we only have to add an access filter for
         # the public bucket (which would otherwise dilute with org
         # + private items the user owns) and an owner filter for
-        # the My Content bucket. "Shared with Me" is approximated
+        # the My Content bucket. "Shared with me" is approximated
         # as "everything access=org not owned by me" until the
         # share roster is exposed cleanly through the API; the
         # plugin filters client-side.
@@ -576,6 +576,7 @@ class BucketItem(QgsDataCollectionItem):
 
         try:
             items = list_items(profile)
+            truncated = bool(getattr(items, "truncated", False))
         except SignInExpiredError as e:
             # The stored sign-in is certainly no longer good (a revoked or
             # ended session). That is a state the user fixes by signing in.
@@ -629,7 +630,19 @@ class BucketItem(QgsDataCollectionItem):
         if not items:
             return [_MessageItem(self, _empty_bucket_label(self._kind))]
 
-        return _type_group_children(self, profile, items)
+        return _type_group_children(self, profile, items) + _truncation_row(self, truncated)
+
+
+def _truncation_row(parent: QgsDataItem, truncated: bool) -> list[QgsDataItem]:
+    """A last row saying the list was cut short, or nothing."""
+    if not truncated:
+        return []
+    return [
+        _MessageItem(
+            parent,
+            f"Showing the first {MAX_ITEMS} items. Use search to find others.",
+        )
+    ]
 
 
 def _type_group_children(
@@ -691,8 +704,19 @@ class GroupsItem(QgsDataCollectionItem):
         if problem:
             return [_MessageItem(self, problem)]
         assert profile is not None
+        if not profile.user_id:
+            return [
+                _MessageItem(
+                    self,
+                    "Sign in again to see your groups. This sign-in does not say who you are.",
+                )
+            ]
         try:
-            groups = get_client(profile).groups.list()
+            client = get_client(profile)
+            mine = client.groups.my_group_ids(profile.user_id)
+            # GET /groups also lists org and public groups the person is
+            # not in; only the ones they belong to are theirs.
+            groups = [g for g in client.groups.list() if g.id in mine]
         except Exception as e:
             return [_MessageItem(self, _load_failure_text(e))]
         if not groups:
@@ -729,12 +753,13 @@ class _GroupItem(QgsDataCollectionItem):
         assert profile is not None
         try:
             items = list_items(profile, shared_with_group_id=self._group_id)
+            truncated = bool(getattr(items, "truncated", False))
         except Exception as e:
             return [_MessageItem(self, _load_failure_text(e))]
         items = [i for i in items if is_qgis_consumable(i)]
         if not items:
             return [_MessageItem(self, "Nothing has been shared with this group.")]
-        return _type_group_children(self, profile, items)
+        return _type_group_children(self, profile, items) + _truncation_row(self, truncated)
 
 
 def _session_problem(profile: ConnectionProfile | None) -> str | None:

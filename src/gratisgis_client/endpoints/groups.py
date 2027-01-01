@@ -46,3 +46,18 @@ class GroupsEndpoint:
             if parsed is not None:
                 out.append(parsed)
         return out
+
+    def my_group_ids(self, user_id: str) -> set[str]:
+        """Ids of the groups ``user_id`` belongs to.
+
+        ``GET /groups`` also lists every organization and public group
+        the person is not in, so a "my groups" view needs this second
+        answer (GET /users?ids=, whose row carries ``groupIds``).
+        """
+        body = self._http.request_json("GET", "/users", params={"ids": user_id})
+        out: set[str] = set()
+        for row in body if isinstance(body, list) else []:
+            ids = row.get("groupIds") if isinstance(row, dict) else None
+            if isinstance(ids, list):
+                out.update(str(g) for g in ids if g)
+        return out
