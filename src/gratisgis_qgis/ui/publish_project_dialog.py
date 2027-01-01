@@ -42,7 +42,12 @@ from gratisgis_client.models.item import ItemSummary
 from ..log import get_logger
 from ..offline.clone import read_clone_source
 from ..portal import get_client
-from ..publish.group_share import share_failure_text, share_item_with_groups
+from ..publish.group_share import (
+    cannot_open_text,
+    layers_groups_cannot_open,
+    share_failure_text,
+    share_item_with_groups,
+)
 from ..publish.project_to_map import (
     CanvasLayer,
     CanvasViewport,
@@ -648,6 +653,7 @@ class PublishProjectDialog(QDialog):
         access = self._map_access_combo.currentData() or "private"
         group_ids = chosen_group_ids(self._group_boxes)
         share_failed: list[str] = []
+        blocked: list[tuple[str, list[str]]] = []
 
         def create(_handle) -> ItemSummary:
             client = get_client(profile)
@@ -659,6 +665,8 @@ class PublishProjectDialog(QDialog):
                 access=access,
             )
             share_failed.extend(share_item_with_groups(client, item.id, group_ids))
+            shared_ok = [g for g in group_ids if g not in share_failed]
+            blocked.extend(layers_groups_cannot_open(client, item.id, shared_ok))
             return item
 
         def done(item: ItemSummary) -> None:
@@ -666,7 +674,14 @@ class PublishProjectDialog(QDialog):
                 _log.info("map %s created after the dialog closed", item.id)
                 return
             self._set_busy(False)
-            note = share_failure_text(share_failed, self._group_names)
+            note = "\n\n".join(
+                t
+                for t in (
+                    share_failure_text(share_failed, self._group_names),
+                    cannot_open_text(blocked, self._group_names),
+                )
+                if t
+            )
             QMessageBox.information(
                 self,
                 "Published",

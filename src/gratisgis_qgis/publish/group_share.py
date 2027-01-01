@@ -36,3 +36,55 @@ def share_failure_text(
         + ", ".join(labels)
         + '. Use "Sharing..." on the item to try again.'
     )
+
+
+def layers_groups_cannot_open(
+    client: Any, item_id: str, group_ids: Iterable[str]
+) -> list[tuple[str, list[str]]]:
+    """Layers of a map that some chosen group has no way to open.
+
+    A group that is given a map but not the private layers it draws
+    sees an empty map. Only layers that are Private need checking:
+    organization and public layers open for every member. Returns
+    ``(layer title, [group ids])`` pairs. Best effort: a lookup that
+    fails leaves that layer out rather than blocking anything.
+    """
+    groups = list(dict.fromkeys(group_ids))
+    if not groups:
+        return []
+    try:
+        deps = client.items.dependencies(item_id)
+    except Exception:
+        return []
+    out: list[tuple[str, list[str]]] = []
+    for dep in deps:
+        if dep.get("access") in ("org", "public"):
+            continue
+        dep_id = str(dep.get("id") or "")
+        if not dep_id:
+            continue
+        try:
+            shared = set(client.items.list_group_shares(dep_id))
+        except Exception:
+            continue
+        missing = [g for g in groups if g not in shared]
+        if missing:
+            out.append((str(dep.get("title") or dep_id), missing))
+    return out
+
+
+def cannot_open_text(
+    blocked: Iterable[tuple[str, list[str]]], names: dict[str, str] | None = None
+) -> str:
+    """One paragraph for layers a group cannot open, or ''."""
+    lines = []
+    for title, groups in blocked:
+        who = ", ".join((names or {}).get(g, g) for g in groups)
+        lines.append(f'"{title}": {who}')
+    if not lines:
+        return ""
+    return (
+        "These groups cannot open some of the map's layers, so they will "
+        "see those layers empty. Share the layers with them too.\n"
+        + "\n".join(lines)
+    )
