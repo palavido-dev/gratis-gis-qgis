@@ -43,10 +43,15 @@ from ..log import get_logger
 from ..offline.clone import read_clone_source
 from ..portal import get_client
 from ..publish.group_share import (
+    cannot_open_for_access_text,
+    cannot_open_sentence,
     cannot_open_text,
-    open_layers_for_groups,
+    closed_layers_for_groups,
+    layers_closed_to_everyone,
+    share_closed_layers,
     share_failure_text,
     share_item_with_groups,
+    share_question,
 )
 from ..publish.project_to_map import (
     CanvasLayer,
@@ -648,13 +653,76 @@ class PublishProjectDialog(QDialog):
         data = dict(self._publish_translation().data)
 
         self._set_busy(True)
-        self._summary_label.setText("Creating map item on the portal...")
-
         access = self._map_access_combo.currentData() or "private"
         group_ids = chosen_group_ids(self._group_boxes)
         layer_item_ids = _data_layer_item_ids(data)
+
+        def begin(
+            closed: dict[str, list[tuple[str, str]]], check_note: str = ""
+        ) -> None:
+            """Show which layers would stay closed and ask before opening
+            any of them up; the answer decides, the default is to leave
+            them as they are."""
+            if self._closed:
+                return
+            chosen: dict[str, list[tuple[str, str]]] = {}
+            unopened: list[tuple[str, list[str]]] = []
+            for group, layers in closed.items():
+                name = self._group_names.get(group, group)
+                titles = [t for _i, t in layers]
+                answer = QMessageBox.question(
+                    self,
+                    "Layers the group cannot open",
+                    f"{cannot_open_sentence(name, titles)}\n\n"
+                    f"{share_question(name, len(titles))}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    chosen[group] = layers
+                else:
+                    unopened.append((group, titles))
+            self._summary_label.setText("Creating map item on the portal...")
+            self._create_map(
+                profile, title, description, data, access, group_ids, chosen, unopened,
+                layer_item_ids,
+                check_note,
+            )
+
+        if not (group_ids and layer_item_ids):
+            begin({})
+            return
+        self._summary_label.setText("Checking who can open the map's layers...")
+        run_in_task(
+            "GratisGIS: check layer sharing",
+            lambda _h: closed_layers_for_groups(
+                get_client(profile), layer_item_ids, group_ids
+            ),
+            begin,
+            lambda exc: begin(
+                {},
+                "Not done: could not check the layers for the groups: "
+                + format_error(exc),
+            ),
+            cancelable=False,
+        )
+
+    def _create_map(
+        self,
+        profile: ConnectionProfile,
+        title: str,
+        description: str | None,
+        data: dict[str, object],
+        access: str,
+        group_ids: list[str],
+        to_share: dict[str, list[tuple[str, str]]],
+        unopened: list[tuple[str, list[str]]],
+        layer_item_ids: list[str],
+        check_note: str = "",
+    ) -> None:
         share_failed: list[str] = []
         not_done: list[tuple[str, list[str]]] = []
+        access_lines: list[str] = [check_note] if check_note else []
 
         def create(_handle) -> ItemSummary:
             client = get_client(profile)
@@ -666,10 +734,17 @@ class PublishProjectDialog(QDialog):
                 access=access,
             )
             share_failed.extend(share_item_with_groups(client, item.id, group_ids))
-            shared_ok = [g for g in group_ids if g not in share_failed]
+            ok = {g for g in group_ids if g not in share_failed}
             not_done.extend(
-                open_layers_for_groups(client, item.id, shared_ok, layer_item_ids)
+                share_closed_layers(client, {g: v for g, v in to_share.items() if g in ok})
             )
+            try:
+                bad = layers_closed_to_everyone(client, layer_item_ids, access)
+                access_lines.append(cannot_open_for_access_text(access, bad))
+            except Exception as exc:
+                access_lines.append(
+                    f"Not done: could not check the layers of the map: {format_error(exc)}"
+                )
             return item
 
         def done(item: ItemSummary) -> None:
@@ -677,11 +752,16 @@ class PublishProjectDialog(QDialog):
                 _log.info("map %s created after the dialog closed", item.id)
                 return
             self._set_busy(False)
+            left = "\n".join(
+                cannot_open_sentence(self._group_names.get(g, g), t) for g, t in unopened
+            )
             note = "\n\n".join(
                 t
                 for t in (
                     share_failure_text(share_failed, self._group_names),
                     cannot_open_text(not_done, self._group_names),
+                    left,
+                    *access_lines,
                 )
                 if t
             )

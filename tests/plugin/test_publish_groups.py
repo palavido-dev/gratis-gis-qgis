@@ -12,10 +12,15 @@ from typing import Any
 import pytest
 
 from gratisgis_qgis.publish.group_share import (
+    cannot_open_for_access_text,
+    cannot_open_sentence,
     cannot_open_text,
-    open_layers_for_groups,
+    closed_layers_for_groups,
+    layers_closed_to_everyone,
+    share_closed_layers,
     share_failure_text,
     share_item_with_groups,
+    share_question,
 )
 from gratisgis_qgis.tasks import InlineTaskHandle
 from tests.plugin.conftest import install_qgis_stub
@@ -241,14 +246,15 @@ class TestRasterPipelineSharesWithGroups:
 
 
 class _Client:
-    def __init__(self, deps: Any, shares: dict[str, list[str]], refuse: set[str] | None = None) -> None:
+    def __init__(self, layers: dict[str, tuple[str, str]], shares: dict[str, list[str]], refuse: set[str] | None = None) -> None:
         self.shared: list[tuple[str, str]] = []
         refused = refuse or set()
 
-        def dependencies(_i: str) -> Any:
-            if isinstance(deps, Exception):
-                raise deps
-            return deps
+        def get(i: str) -> Any:
+            if i not in layers:
+                raise RuntimeError("404")
+            title, access = layers[i]
+            return SimpleNamespace(title=title, access=access)
 
         def list_group_shares(i: str) -> list[str]:
             if i not in shares:
@@ -261,49 +267,39 @@ class _Client:
             self.shared.append((i, g))
 
         self.items = SimpleNamespace(
-            dependencies=dependencies,
-            list_group_shares=list_group_shares,
-            share_with_group=share_with_group,
+            get=get, list_group_shares=list_group_shares, share_with_group=share_with_group
         )
 
 
-_DEPS = [
-    {"id": "a", "title": "Parcels", "access": "private"},
-    {"id": "b", "title": "Roads", "access": "private"},
-    {"id": "c", "title": "Open", "access": "org"},
-]
+_LAYERS = {
+    "a": ("Parcels", "private"),
+    "b": ("Roads", "private"),
+    "c": ("Open", "org"),
+}
 
 
-class TestOpenLayersForGroups:
-    def test_layers_the_group_cannot_open_are_shared_with_it(self) -> None:
-        c = _Client(_DEPS, {"a": ["g1"], "b": []})
-        assert open_layers_for_groups(c, "m", ["g1"]) == []
-        assert c.shared == [("b", "g1")]
-
-    def test_a_refusal_is_reported_by_group(self) -> None:
-        c = _Client(_DEPS, {"a": [], "b": []}, refuse={"b"})
-        assert open_layers_for_groups(c, "m", ["g1"]) == [("g1", ["Roads"])]
+class TestClosedLayers:
+    def test_only_private_layers_not_shared_with_the_group_are_closed(self) -> None:
+        c = _Client(_LAYERS, {"a": ["g1"], "b": []})
+        assert closed_layers_for_groups(c, ["a", "b", "c"], ["g1"]) == {"g1": [("b", "Roads")]}
+        assert c.shared == []  # a read: nothing is opened up here
 
     def test_a_layer_the_portal_does_not_answer_for_counts_as_closed(self) -> None:
-        c = _Client(_DEPS, {"b": ["g1"]})
-        open_layers_for_groups(c, "m", ["g1"])
+        c = _Client(_LAYERS, {"b": ["g1"]})
+        assert closed_layers_for_groups(c, ["a", "hidden"], ["g1"]) == {
+            "g1": [("a", "Parcels"), ("hidden", "a layer you cannot open yourself")]
+        }
+
+    def test_no_groups_asks_nothing(self) -> None:
+        assert closed_layers_for_groups(_Client(_LAYERS, {}), ["a"], []) == {}
+
+
+class TestShareClosedLayers:
+    def test_shares_and_reports_refusals_by_group(self) -> None:
+        c = _Client(_LAYERS, {}, refuse={"b"})
+        out = share_closed_layers(c, {"g1": [("a", "Parcels"), ("b", "Roads")]})
         assert c.shared == [("a", "g1")]
-
-    def test_no_groups_does_nothing(self) -> None:
-        assert open_layers_for_groups(_Client(_DEPS, {}), "m", []) == []
-
-    def test_a_failed_dependency_lookup_is_reported_not_silent(self) -> None:
-        out = open_layers_for_groups(_Client(RuntimeError("x"), {}), "m", ["g1"])
-        text = cannot_open_text(out, {"g1": "Crew"})
-        assert text == (
-            "Could not check the layers the map uses. "
-            "People in Crew may not be able to open them."
-        )
-
-    def test_a_layer_the_caller_cannot_see_counts_as_not_done(self) -> None:
-        c = _Client([{"id": "a", "title": "Parcels", "access": "org"}], {})
-        out = open_layers_for_groups(c, "m", ["g1"], ["a", "hidden-id"])
-        assert out == [("g1", ["hidden-id"])]
+        assert out == [("g1", ["Roads"])]
 
 
 class TestCannotOpenText:
@@ -313,6 +309,31 @@ class TestCannotOpenText:
             "Not done: People in Crew cannot open this layer the map uses, "
             "so they would see the map without it: Roads."
         )
+        assert cannot_open_sentence("Crew", ["Roads"]).startswith("People in Crew")
+        assert share_question("Crew", 1) == "Share it with Crew too?"
+        assert share_question("Crew", 2) == "Share them with Crew too?"
         many = cannot_open_text([("g1", ["a", "b", "c", "d", "e", "f", "g"])], {"g1": "Crew"})
         assert "these layers the map uses" in many and "a, b, c, d, e and 2 more." in many
         assert cannot_open_text([], {}) == ""
+
+
+class TestMapOpenedToEveryone:
+    def test_org_needs_org_or_public_and_public_needs_public(self) -> None:
+        c = _Client({"a": ("Parcels", "private"), "b": ("Roads", "org"), "c": ("Open", "public")}, {})
+        assert layers_closed_to_everyone(c, ["a", "b", "c"], "org") == ["Parcels"]
+        assert layers_closed_to_everyone(c, ["a", "b", "c"], "public") == ["Parcels", "Roads"]
+        assert layers_closed_to_everyone(c, ["a"], "private") == []
+
+    def test_a_layer_the_publisher_cannot_open_reads_as_such(self) -> None:
+        c = _Client({}, {})
+        assert layers_closed_to_everyone(c, ["x"], "org") == ["a layer you cannot open yourself"]
+
+    def test_wording_matches_pro(self) -> None:
+        assert cannot_open_for_access_text("org", ["A"]) == (
+            "Not done: Everyone in your organization cannot open this layer the map uses, "
+            "so they would see the map without it: A."
+        )
+        assert cannot_open_for_access_text("public", ["A", "B"]).startswith(
+            "Not done: Anyone on the internet cannot open these layers the map uses"
+        )
+        assert cannot_open_for_access_text("org", []) == ""
