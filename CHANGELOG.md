@@ -41,6 +41,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Fixed
 
+- **Sharing with a group again no longer lowers an edit share to view.**
+  Every group share was sent as "view", which replaced a group's existing
+  edit permission. The plugin now leaves the permission out, so an
+  existing share keeps its tier and a new one is view.
 - **Saving "Sharing..." no longer removes shares you could not see.** The
   dialog only shows groups you can see, but on Save it unshared every group
   that was not ticked, including groups the item was shared with that it

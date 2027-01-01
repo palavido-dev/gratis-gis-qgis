@@ -310,9 +310,11 @@ class TestClientGroupSurface:
         assert calls[0] == (
             "POST",
             "/items/i-1/share",
-            {"principalType": "group", "principalId": "g-1",
-             "permission": "view"},
+            {"principalType": "group", "principalId": "g-1"},
         )
+        # An explicit tier is still sent.
+        endpoint.share_with_group("i-1", "g-1", permission="edit")
+        assert calls[-1][2]["permission"] == "edit"
         assert calls[1] == (
             "DELETE",
             "/items/i-1/share",

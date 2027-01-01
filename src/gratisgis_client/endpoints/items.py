@@ -214,22 +214,21 @@ class ItemsEndpoint:
         return out
 
     def share_with_group(
-        self, item_id: str, group_id: str, *, permission: str = "view"
+        self, item_id: str, group_id: str, *, permission: str | None = None
     ) -> None:
         """Grant a group access to an item.
 
         The portal upserts, so re-sharing an already-shared group is
         safe, and the portal is the enforcer of who may share at all.
+
+        ``permission`` is sent only when given. Left out, a new share is
+        view and an existing one keeps its tier, so sharing again never
+        lowers an edit share to view.
         """
-        self._http.request_json(
-            "POST",
-            f"/items/{item_id}/share",
-            json={
-                "principalType": "group",
-                "principalId": group_id,
-                "permission": permission,
-            },
-        )
+        body: dict[str, str] = {"principalType": "group", "principalId": group_id}
+        if permission is not None:
+            body["permission"] = permission
+        self._http.request_json("POST", f"/items/{item_id}/share", json=body)
 
     def unshare_with_group(self, item_id: str, group_id: str) -> None:
         self._http.request_json(
