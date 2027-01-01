@@ -117,7 +117,7 @@ class TestConnectionItemAfterSignOut:
         store = FakeStore({"demo": signed_in})
         node = items_mod.ConnectionItem(None, store, "demo")
 
-        assert len(node.createChildren()) == 4, "signed in: four buckets"
+        assert len(node.createChildren()) == 5, "signed in: four buckets and Groups"
 
         store.profiles["demo"] = profile_factory(
             authcfg_id="", layer_authcfg_id="", oidc_issuer="https://i"

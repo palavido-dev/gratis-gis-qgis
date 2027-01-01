@@ -87,6 +87,7 @@ def list_items(
     types: list[ItemType] | None = None,
     query: str | None = None,
     owner_id: str | None = None,
+    shared_with_group_id: str | None = None,
     limit: int = 200,
 ) -> list[ItemSummary]:
     """Items the signed-in user can see for this connection.
@@ -103,6 +104,7 @@ def list_items(
         types=types,
         query=query,
         owner_id=owner_id,
+        shared_with_group_id=shared_with_group_id,
         limit=limit,
     )
     return list(out.items)

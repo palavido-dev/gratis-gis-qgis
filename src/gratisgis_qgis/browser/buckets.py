@@ -42,7 +42,11 @@ def all_buckets() -> tuple[str, ...]:
 
 
 def filter_for_bucket(
-    items: Iterable[ItemSummary], kind: str, *, caller_id: str | None = None
+    items: Iterable[ItemSummary],
+    kind: str,
+    *,
+    caller_id: str | None = None,
+    shared_ids: Iterable[str] | None = None,
 ) -> list[ItemSummary]:
     """Slice the full items list down to one bucket's view.
 
@@ -69,9 +73,10 @@ def filter_for_bucket(
         don't misattribute an org-only roster, which is exactly why
         ``caller_id`` matters: a user who owns only org or public
         items gets an empty My Content under the fallback.
-      - **shared**: items with access=org NOT owned by the caller
-        (approximation until the /me echo or shares roster is
-        exposed on the list payload).
+      - **shared**: items in ``shared_ids`` (the portal's
+        shared-with-me answer) that the caller does not own. Without
+        ``shared_ids`` (a portal too old to have that route): items
+        with access=org NOT owned by the caller, an approximation.
       - **org**: items with access in {org, public}, the union of
         "anyone in my org can read this".
     """
@@ -86,6 +91,12 @@ def filter_for_bucket(
     if kind == BucketKind.MINE:
         return [i for i in items_list if i.owner_id == me]
     if kind == BucketKind.SHARED:
+        if shared_ids is not None:
+            # The portal's own answer to "what did people share with me",
+            # directly or through a group. An item can be private and
+            # still be shared with me, which the guess below would miss.
+            wanted = set(shared_ids)
+            return [i for i in items_list if i.id in wanted and i.owner_id != me]
         return [
             i
             for i in items_list

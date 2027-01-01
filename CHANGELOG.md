@@ -9,6 +9,20 @@ for the client library; the QGIS plugin uses its own version line in
 
 ## [Unreleased]
 
+### Added
+
+- **Browse by group.** Each connection in the Browser panel has a Groups
+  folder. It lists the groups you can see, and each group lists the layers,
+  maps and basemaps shared with it, in the same type folders as the other
+  folders.
+- **Only mine in the search panel.** A tick box next to Search shows only
+  the items you own. The type filter (maps, data layers and so on) was
+  already there.
+- **Restore to a time.** Right-click a portal data layer (or one of its
+  layers) and choose Restore to a time... to open the portal's restore page
+  for that layer. The plugin first checks that you may, and that the portal
+  has it switched on, and says so if not.
+
 ### Fixed
 
 - **A published map keeps its camera.** The map's center and zoom were
@@ -25,6 +39,11 @@ for the client library; the QGIS plugin uses its own version line in
   published map.
 
 ### Changed
+
+- **Shared uses the portal's own list.** The Shared folder showed every
+  organization item you do not own. It now shows what people actually shared
+  with you, directly or through a group, including items that are otherwise
+  private. A portal too old to have the list keeps the old behaviour.
 
 - **A published map carries every layer setting block**, not only the
   source and symbols, and now also each layer's simple field labels and

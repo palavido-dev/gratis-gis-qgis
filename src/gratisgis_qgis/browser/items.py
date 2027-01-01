@@ -44,7 +44,7 @@ from gratisgis_client.models.item import ItemSummary
 
 from ..auth_bridge import stored_session_state
 from ..log import get_logger
-from ..portal import get_item, list_items
+from ..portal import get_client, get_item, list_items
 from ..qgis_compat import resolve_enum
 from ..settings import ConnectionProfile, ConnectionStore
 from .buckets import (
@@ -270,8 +270,11 @@ class ConnectionItem(QgsDataCollectionItem):
                 )
             ]
         return [
-            BucketItem(self, self._store, self._name, kind=kind)
-            for kind in all_buckets()
+            *(
+                BucketItem(self, self._store, self._name, kind=kind)
+                for kind in all_buckets()
+            ),
+            GroupsItem(self, self._store, self._name),
         ]
 
 
@@ -337,6 +340,100 @@ def sharing_action(
             "GratisGIS: load sharing details", fetch, done, failed,
             cancelable=False,
         )
+
+    action.triggered.connect(launch)
+    return action
+
+
+RESTORE_NOT_AVAILABLE = (
+    "This portal does not have Restore to a time switched on, or it is too "
+    "old to have it. Ask a portal administrator."
+)
+
+
+def restore_problem(
+    client: Any, item_id: str, layer_id: str, layer_name: str
+) -> str | None:
+    """Why Restore to a time cannot open for this layer, or None when it can.
+
+    Says it here rather than sending someone to a portal page that answers
+    "not found". Same questions, same words as the ArcGIS Pro add-in.
+    """
+    from gratisgis_client import PortalError
+
+    try:
+        if client.items.restore_available(item_id, layer_id):
+            return None
+        return RESTORE_NOT_AVAILABLE
+    except PortalError as e:
+        if e.status == 403:
+            return (
+                f'Only the owner of "{layer_name}" or a portal administrator '
+                "can restore it to an earlier time."
+            )
+        if e.status == 404:
+            return RESTORE_NOT_AVAILABLE
+        raise
+
+
+def restore_page_url(portal_url: str, item_id: str, layer_id: str) -> str:
+    """The portal's Restore to a time page for one layer."""
+    base = portal_url.rstrip("/")
+    return f"{base}/items/{quote(item_id, safe='')}/restore?layer={quote(layer_id, safe='')}"
+
+
+def restore_action(
+    profile_name: str,
+    item: ItemSummary,
+    layer_id: str | None,
+    parent: object,
+) -> object:
+    """The "Restore to a time..." context-menu action for a data layer.
+
+    The screens live in the portal, so this only checks that the page
+    will open, says why not if it will not, and opens it in the browser.
+    """
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("Restore to a time...", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtCore import QUrl  # type: ignore[import-not-found]
+        from qgis.PyQt.QtGui import QDesktopServices  # type: ignore[import-not-found]
+        from qgis.PyQt.QtWidgets import QMessageBox  # type: ignore[import-not-found]
+        from qgis.utils import iface  # type: ignore[import-not-found]
+
+        from ..tasks import format_error, run_in_task
+
+        profile = ConnectionStore().get(profile_name)
+        window = iface.mainWindow() if iface else None
+        if profile is None or not profile.authcfg_id:
+            QMessageBox.information(window, "GratisGIS", "Sign in to your GratisGIS portal first.")
+            return
+
+        def check(_handle: object) -> tuple[str | None, str]:
+            client = get_client(profile)
+            chosen = layer_id
+            if not chosen:
+                layers = _extract_v3_layers(get_item(profile, item.id) or {})
+                chosen = str(layers[0]["id"]) if layers else ""
+            if not chosen:
+                return (f'Could not find the layer in "{item.title}".', "")
+            return (restore_problem(client, item.id, chosen, item.title), chosen)
+
+        def done(result: tuple[str | None, str]) -> None:
+            problem, chosen = result
+            if problem:
+                QMessageBox.information(window, "GratisGIS", problem)
+                return
+            QDesktopServices.openUrl(QUrl(restore_page_url(profile.portal_url, item.id, chosen)))
+
+        def failed(exc: BaseException) -> None:
+            QMessageBox.warning(
+                window, "GratisGIS", f"Could not open the restore page: {format_error(exc)}"
+            )
+
+        run_in_task("GratisGIS: check restore", check, done, failed, cancelable=False)
 
     action.triggered.connect(launch)
     return action
@@ -509,6 +606,9 @@ class BucketItem(QgsDataCollectionItem):
             _log.exception("BucketItem.createChildren list failed")
             return [_MessageItem(self, f"Failed to load: {e}")]
 
+        shared_ids: list[str] | None = None
+        if self._kind == BucketKind.SHARED:
+            shared_ids = _shared_with_me_ids(profile)
         items = list(
             filter_for_bucket(
                 items,
@@ -517,6 +617,7 @@ class BucketItem(QgsDataCollectionItem):
                 # profiles that predate it, in which case the
                 # filter falls back to ownership inference.
                 caller_id=profile.user_id or None,
+                shared_ids=shared_ids,
             )
         )
         # Trim down to types QGIS can actually render. Portal-only
@@ -528,27 +629,134 @@ class BucketItem(QgsDataCollectionItem):
         if not items:
             return [_MessageItem(self, _empty_bucket_label(self._kind))]
 
-        # Group by normalized type so the user sees "Data layers
-        # (12)" / "Tile layers (3)" / "Basemaps (7)" rather than
-        # one 100-row flat list mixing types. Each group expands
-        # to its sorted-by-title members.
-        by_type: dict[str, list[ItemSummary]] = {}
-        for it in items:
-            key = _normalize_type(it.type)
-            by_type.setdefault(key, []).append(it)
+        return _type_group_children(self, profile, items)
 
-        children: list[QgsDataItem] = []
-        for type_key in sorted(by_type.keys(), key=_type_sort_key):
-            group_items = sorted(by_type[type_key], key=lambda i: i.title.lower())
-            children.append(
-                _TypeGroupItem(
-                    self,
-                    profile,
-                    type_key=type_key,
-                    items=group_items,
-                )
+
+def _type_group_children(
+    parent: QgsDataItem, profile: ConnectionProfile, items: list[ItemSummary]
+) -> list[QgsDataItem]:
+    """One "Data layers (12)" style folder per item type, each holding
+    its members sorted by title. Shared by the scope buckets and the
+    group folders, so the two read alike."""
+    by_type: dict[str, list[ItemSummary]] = {}
+    for it in items:
+        key = _normalize_type(it.type)
+        by_type.setdefault(key, []).append(it)
+
+    children: list[QgsDataItem] = []
+    for type_key in sorted(by_type.keys(), key=_type_sort_key):
+        group_items = sorted(by_type[type_key], key=lambda i: i.title.lower())
+        children.append(
+            _TypeGroupItem(
+                parent,
+                profile,
+                type_key=type_key,
+                items=group_items,
             )
-        return children
+        )
+    return children
+
+
+def _shared_with_me_ids(profile: ConnectionProfile) -> list[str] | None:
+    """Ids the portal says were shared with the caller, or None when
+    the portal cannot say (too old to have the route, or a hiccup), in
+    which case the caller keeps the old guess rather than showing an
+    empty Shared folder."""
+    try:
+        return get_client(profile).items.shared_with_me_ids()
+    except SignInExpiredError:
+        raise
+    except Exception:
+        _log.info("shared-with-me not available; using the access guess", exc_info=True)
+        return None
+
+
+class GroupsItem(QgsDataCollectionItem):
+    """"Groups" under a connection: one folder per group the caller can
+    see, each holding what has been shared with that group.
+
+    Carries the connection name, not a profile, for the reason given on
+    ``ConnectionItem``.
+    """
+
+    def __init__(self, parent: QgsDataItem, store: ConnectionStore, name: str) -> None:
+        super().__init__(parent, "Groups", f"gratisgis:/{name}/groups")
+        self._store = store
+        self._connection = name
+        self.setCapabilitiesV2(_caps_with_refresh(_BROWSER_CAP_FERTILE))
+
+    def createChildren(self) -> list[QgsDataItem]:
+        profile = self._store.get(self._connection)
+        problem = _session_problem(profile)
+        if problem:
+            return [_MessageItem(self, problem)]
+        assert profile is not None
+        try:
+            groups = get_client(profile).groups.list()
+        except Exception as e:
+            return [_MessageItem(self, _load_failure_text(e))]
+        if not groups:
+            return [_MessageItem(self, "You are not in any groups.")]
+        return [
+            _GroupItem(self, self._store, self._connection, g.id, g.name)
+            for g in sorted(groups, key=lambda g: g.name.lower())
+        ]
+
+
+class _GroupItem(QgsDataCollectionItem):
+    """One group: the items shared with it, in the same type folders the
+    scope buckets use."""
+
+    def __init__(
+        self,
+        parent: QgsDataItem,
+        store: ConnectionStore,
+        name: str,
+        group_id: str,
+        group_name: str,
+    ) -> None:
+        super().__init__(parent, group_name, f"gratisgis:/{name}/groups/{group_id}")
+        self._store = store
+        self._connection = name
+        self._group_id = group_id
+        self.setCapabilitiesV2(_caps_with_refresh(_BROWSER_CAP_FERTILE))
+
+    def createChildren(self) -> list[QgsDataItem]:
+        profile = self._store.get(self._connection)
+        problem = _session_problem(profile)
+        if problem:
+            return [_MessageItem(self, problem)]
+        assert profile is not None
+        try:
+            items = list_items(profile, shared_with_group_id=self._group_id)
+        except Exception as e:
+            return [_MessageItem(self, _load_failure_text(e))]
+        items = [i for i in items if is_qgis_consumable(i)]
+        if not items:
+            return [_MessageItem(self, "Nothing has been shared with this group.")]
+        return _type_group_children(self, profile, items)
+
+
+def _session_problem(profile: ConnectionProfile | None) -> str | None:
+    """A sentence for a Browser row when this connection cannot be read
+    right now (deleted, not signed in, or its sign-in ended), or None."""
+    if profile is None or not profile.authcfg_id:
+        return "Not signed in."
+    if stored_session_state(profile) != "signed-in":
+        return "Your sign-in has expired. Sign in again from Manage GratisGIS connections."
+    return None
+
+
+def _load_failure_text(exc: BaseException) -> str:
+    """The Browser row for a failed load, worded like the scope buckets."""
+    if isinstance(exc, SignInExpiredError):
+        return "Your sign-in has expired. Sign in again from Manage GratisGIS connections."
+    if isinstance(exc, AuthError):
+        if exc.status == 403 and str(exc).startswith("Portal "):
+            return f"Failed to load: {exc}"
+        return "Couldn't reach the portal to check your sign-in. Check your connection, then refresh."
+    _log.warning("group browse failed: %s", exc)
+    return f"Failed to load: {exc}"
 
 
 def _normalize_type(t: str | None) -> str:
@@ -694,7 +902,10 @@ class DataLayerItem(QgsDataCollectionItem):
         return self._item
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
-        return [sharing_action(self._profile.name, self._item, parent)]
+        return [
+            sharing_action(self._profile.name, self._item, parent),
+            restore_action(self._profile.name, self._item, None, parent),
+        ]
 
     def createChildren(self) -> list[QgsDataItem]:
         full = get_item(self._profile, self._item.id) or {}
@@ -947,6 +1158,12 @@ class _DataLayerSublayerItem(QgsLayerItem):
         return self._collection_id
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
+        return [
+            *self._base_actions(parent),
+            restore_action(self._profile.name, self._item, self._layer_id, parent),
+        ]
+
+    def _base_actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         # No sharing entry here: sharing acts on the whole ITEM, and
         # offering it per sublayer would read as per-layer sharing,
         # which the portal does not model. The parent node has it.

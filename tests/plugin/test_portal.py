@@ -187,7 +187,13 @@ class TestListItems:
         )
         assert out == [sentinel]
         assert client.list_calls == [
-            {"types": ["map"], "query": "parcels", "owner_id": "u1", "limit": 25}
+            {
+                "types": ["map"],
+                "query": "parcels",
+                "owner_id": "u1",
+                "shared_with_group_id": None,
+                "limit": 25,
+            }
         ]
 
     def test_default_limit_matches_old_fetch_module(

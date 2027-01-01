@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from qgis.PyQt.QtCore import Qt  # type: ignore[import-not-found]
 from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QHBoxLayout,
@@ -98,6 +99,9 @@ class GratisGISSearchDock(QDockWidget):
         self._query_input.setPlaceholderText("Search by title, description, or tag")
         self._query_input.returnPressed.connect(self._on_search)
 
+        self._only_mine = QCheckBox("Only mine")
+        self._only_mine.setToolTip("Show only the items you own.")
+
         self._search_btn = QPushButton("Search")
         self._search_btn.clicked.connect(self._on_search)
 
@@ -109,6 +113,7 @@ class GratisGISSearchDock(QDockWidget):
 
         mid_row = QHBoxLayout()
         mid_row.addWidget(self._query_input, 5)
+        mid_row.addWidget(self._only_mine)
         mid_row.addWidget(self._search_btn)
 
         # ----- Results list -----
@@ -185,6 +190,14 @@ class GratisGISSearchDock(QDockWidget):
 
         query = self._query_input.text().strip() or None
         type_filter = self._selected_type()
+        owner_id: str | None = None
+        if self._only_mine.isChecked():
+            owner_id = profile.user_id or None
+            if owner_id is None:
+                self._status.setText(
+                    "Sign in again to use Only mine. This sign-in does not say who you are."
+                )
+                return
 
         self._search_seq += 1
         seq = self._search_seq
@@ -197,6 +210,7 @@ class GratisGISSearchDock(QDockWidget):
                 profile,
                 types=[type_filter] if type_filter else None,
                 query=query,
+                owner_id=owner_id,
             )
 
         def done(items: list[ItemSummary]) -> None:
