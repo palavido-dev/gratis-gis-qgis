@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from gratisgis_client.errors import PortalError
+
 
 def share_item_with_groups(
     client: Any, item_id: str, group_ids: Iterable[str] | None
@@ -68,7 +70,12 @@ def closed_layers_for_groups(
             if item.access in ("org", "public"):
                 continue
             shared = set(client.items.list_group_shares(layer_id))
-        except Exception:
+        except PortalError as exc:
+            # The portal answered that this person may not see it (or
+            # it is gone): that reads as closed. Anything else, such as
+            # the network dropping, is a failed check and is raised.
+            if exc.status not in (403, 404):
+                raise
             shared = set()
         for group in groups:
             if group not in shared:
@@ -89,6 +96,33 @@ def share_closed_layers(
             except Exception:
                 refused.setdefault(group, []).append(title)
     return list(refused.items())
+
+
+def already_on_portal_question(group: str, titles: list[str]) -> str:
+    """The yes/no box for layers already on the portal (Pro's words)."""
+    shown = ", ".join(titles[:5]) + (f" and {len(titles) - 5} more" if len(titles) > 5 else "")
+    if len(titles) == 1:
+        return (
+            f"People in {group} cannot open this layer that is already on the portal: {shown}.\n\n"
+            f"Share it with {group}? If you say No, it stays as it is and the group sees the map without it."
+        )
+    return (
+        f"People in {group} cannot open these layers that are already on the portal: {shown}.\n\n"
+        f"Share them with {group}? If you say No, they stay as they are and the group sees the map without them."
+    )
+
+
+def check_failed_text(group_names: list[str], why: str) -> str:
+    """Nothing was published because the layer check could not be done."""
+    who = ", ".join(group_names) or "the groups"
+    return (
+        f"Could not check whether {who} can open the layers already on the portal "
+        f"({why.rstrip('.')}), so nothing was published."
+    )
+
+
+def left_as_they_were_text(group: str, titles: list[str]) -> str:
+    return "Left as they were, as you chose: " + cannot_open_sentence(group, titles)
 
 
 def cannot_open_sentence(group: str, titles: list[str]) -> str:
@@ -135,8 +169,8 @@ def layers_closed_to_everyone(
     for layer_id in dict.fromkeys(i for i in layer_item_ids if i):
         try:
             item = client.items.get(layer_id)
-        except Exception as exc:
-            if "404" in str(exc) or "403" in str(exc) or "not found" in str(exc).lower():
+        except PortalError as exc:
+            if exc.status in (403, 404):
                 titles.append(CANNOT_SEE)
                 continue
             raise
