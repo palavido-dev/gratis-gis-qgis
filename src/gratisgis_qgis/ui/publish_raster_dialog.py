@@ -37,6 +37,7 @@ from gratisgis_client.transport import TransportRequest, UrllibTransport
 
 from ..log import get_logger
 from ..portal import get_client
+from ..publish.group_share import share_item_with_groups
 from ..tasks import (
     TaskCancelledError,
     TaskHandle,
@@ -65,6 +66,7 @@ class _PublishOutcome:
 
     item_id: str
     needs_server_conversion: bool
+    share_failed: tuple[str, ...] = ()
 
 
 def run_raster_pipeline(
@@ -79,6 +81,7 @@ def run_raster_pipeline(
     access: str,
     needs_server_conversion: bool,
     cleanup_notes: list[str],
+    group_ids: list[str] | None = None,
 ) -> _PublishOutcome:
     """Create + check-space + presign + upload + finalize, in order.
 
@@ -174,7 +177,9 @@ def run_raster_pipeline(
         raise
     handle.set_progress(100.0)
     return _PublishOutcome(
-        item_id=item.id, needs_server_conversion=needs_server_conversion
+        item_id=item.id,
+        needs_server_conversion=needs_server_conversion,
+        share_failed=tuple(share_item_with_groups(client, item.id, group_ids)),
     )
 
 

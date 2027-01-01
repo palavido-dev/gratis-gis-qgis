@@ -49,7 +49,14 @@ class _FakeItems:
     def __init__(self, *, delete_raises: Exception | None = None) -> None:
         self.created: list[dict[str, Any]] = []
         self.deleted: list[str] = []
+        self.shared: list[tuple[str, str]] = []
+        self.refuse: set[str] = set()
         self._delete_raises = delete_raises
+
+    def share_with_group(self, item_id: str, group_id: str) -> None:
+        if group_id in self.refuse:
+            raise RuntimeError("403")
+        self.shared.append((item_id, group_id))
 
     def create(self, **kwargs: Any) -> SimpleNamespace:
         self.created.append(kwargs)
@@ -129,6 +136,33 @@ def _run(
     }
     kwargs.update(overrides)
     return run_vector_pipeline(handle or InlineTaskHandle(), **kwargs)
+
+
+class TestSharingWithGroups:
+    def test_chosen_groups_get_the_item(
+        self, monkeypatch: pytest.MonkeyPatch, gpkg: str
+    ) -> None:
+        client = _FakeClient()
+        out = _run(monkeypatch, client, gpkg, group_ids=["g1", "g2"])
+        assert client.items.shared == [("item-1", "g1"), ("item-1", "g2")]
+        assert out.share_failed == ()
+
+    def test_a_refused_group_is_reported_and_the_publish_stands(
+        self, monkeypatch: pytest.MonkeyPatch, gpkg: str
+    ) -> None:
+        client = _FakeClient()
+        client.items.refuse = {"g1"}
+        out = _run(monkeypatch, client, gpkg, group_ids=["g1", "g2"])
+        assert out.share_failed == ("g1",)
+        assert client.items.shared == [("item-1", "g2")]
+        assert client.items.deleted == []
+
+    def test_no_groups_shares_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, gpkg: str
+    ) -> None:
+        client = _FakeClient()
+        _run(monkeypatch, client, gpkg)
+        assert client.items.shared == []
 
 
 class TestHappyPath:
