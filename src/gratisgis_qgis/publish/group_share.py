@@ -38,8 +38,15 @@ def share_failure_text(
     )
 
 
+CHECK_FAILED = "\0check-failed"
+"""Marker title: the layers the map uses could not be looked up."""
+
+
 def open_layers_for_groups(
-    client: Any, item_id: str, group_ids: Iterable[str]
+    client: Any,
+    item_id: str,
+    group_ids: Iterable[str],
+    layer_item_ids: Iterable[str] = (),
 ) -> list[tuple[str, list[str]]]:
     """Make the map's layers openable by the groups it was shared with.
 
@@ -48,7 +55,11 @@ def open_layers_for_groups(
     or Public, and not shared with a group, is shared with it. A layer
     the portal would not answer for counts as not openable. Returns
     ``(group id, [layer titles])`` for what could not be done; never
-    raises, and never undoes the publish.
+    raises, and never undoes the publish. ``layer_item_ids`` are the
+    layers named in the map's own data: one the portal did not list as
+    a dependency (it lists only what the caller can see) is not done,
+    and a failed dependency lookup marks every layer as not checked
+    (shown as ``CHECK_FAILED`` under each group).
     """
     groups = list(dict.fromkeys(group_ids))
     if not groups:
@@ -56,8 +67,13 @@ def open_layers_for_groups(
     try:
         deps = client.items.dependencies(item_id)
     except Exception:
-        return []
+        return [(g, [CHECK_FAILED]) for g in groups]
     not_done: dict[str, list[str]] = {}
+    listed = {str(d.get("id")) for d in deps}
+    for missing_id in dict.fromkeys(layer_item_ids):
+        if missing_id and missing_id not in listed:
+            for group in groups:
+                not_done.setdefault(group, []).append(missing_id)
     for dep in deps:
         if dep.get("access") in ("org", "public"):
             continue
@@ -86,6 +102,12 @@ def cannot_open_text(
     lines = []
     for group_id, titles in not_done:
         group = (names or {}).get(group_id, group_id)
+        if titles == [CHECK_FAILED]:
+            lines.append(
+                "Could not check the layers the map uses. "
+                f"People in {group} may not be able to open them."
+            )
+            continue
         if len(titles) == 1:
             tail = f"this layer the map uses, so they would see the map without it: {titles[0]}."
         else:

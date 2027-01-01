@@ -289,9 +289,21 @@ class TestOpenLayersForGroups:
         open_layers_for_groups(c, "m", ["g1"])
         assert c.shared == [("a", "g1")]
 
-    def test_lookup_failure_or_no_groups_does_nothing(self) -> None:
-        assert open_layers_for_groups(_Client(RuntimeError("x"), {}), "m", ["g1"]) == []
+    def test_no_groups_does_nothing(self) -> None:
         assert open_layers_for_groups(_Client(_DEPS, {}), "m", []) == []
+
+    def test_a_failed_dependency_lookup_is_reported_not_silent(self) -> None:
+        out = open_layers_for_groups(_Client(RuntimeError("x"), {}), "m", ["g1"])
+        text = cannot_open_text(out, {"g1": "Crew"})
+        assert text == (
+            "Could not check the layers the map uses. "
+            "People in Crew may not be able to open them."
+        )
+
+    def test_a_layer_the_caller_cannot_see_counts_as_not_done(self) -> None:
+        c = _Client([{"id": "a", "title": "Parcels", "access": "org"}], {})
+        out = open_layers_for_groups(c, "m", ["g1"], ["a", "hidden-id"])
+        assert out == [("g1", ["hidden-id"])]
 
 
 class TestCannotOpenText:

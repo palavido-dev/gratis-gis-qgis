@@ -652,6 +652,7 @@ class PublishProjectDialog(QDialog):
 
         access = self._map_access_combo.currentData() or "private"
         group_ids = chosen_group_ids(self._group_boxes)
+        layer_item_ids = _data_layer_item_ids(data)
         share_failed: list[str] = []
         not_done: list[tuple[str, list[str]]] = []
 
@@ -666,7 +667,9 @@ class PublishProjectDialog(QDialog):
             )
             share_failed.extend(share_item_with_groups(client, item.id, group_ids))
             shared_ok = [g for g in group_ids if g not in share_failed]
-            not_done.extend(open_layers_for_groups(client, item.id, shared_ok))
+            not_done.extend(
+                open_layers_for_groups(client, item.id, shared_ok, layer_item_ids)
+            )
             return item
 
         def done(item: ItemSummary) -> None:
@@ -699,6 +702,18 @@ class PublishProjectDialog(QDialog):
             QMessageBox.critical(self, "Publish failed", format_error(exc))
 
         run_in_task("GratisGIS: publish map", create, done, failed, cancelable=False)
+
+
+def _data_layer_item_ids(data: dict[str, object]) -> list[str]:
+    """Portal items the map's own layer list draws from."""
+    out: list[str] = []
+    layers = data.get("layers")
+    for layer in layers if isinstance(layers, list) else []:
+        source = layer.get("source") if isinstance(layer, dict) else None
+        item_id = source.get("itemId") if isinstance(source, dict) else None
+        if isinstance(item_id, str) and item_id:
+            out.append(item_id)
+    return out
 
 
 # -----------------------------------------------------------
