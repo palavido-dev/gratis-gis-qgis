@@ -66,16 +66,24 @@ def plan_sharing_change(current: str, chosen: str) -> str | None:
 
 
 def plan_group_share_changes(
-    current: list[str], chosen: list[str]
+    current: list[str], chosen: list[str], available: list[str] | None = None
 ) -> tuple[list[str], list[str]]:
     """(groups to share with, groups to unshare), both sorted.
 
     A diff rather than a rewrite: only the boxes the user actually
     changed turn into portal calls, so an untouched group's share row
     (and any geographic limit an admin put on it) is never churned.
+
+    ``available`` are the groups that have a box in the dialog. A share
+    with a group that has no box (one this person cannot see, or any
+    group when the group list did not load) was never shown as ticked,
+    so leaving it unticked is not a choice to remove it: it is kept.
+    ``None`` means every group had a box.
     """
     current_set = set(current)
     chosen_set = set(chosen)
+    if available is not None:
+        current_set &= set(available)
     return (
         sorted(chosen_set - current_set),
         sorted(current_set - chosen_set),
@@ -176,7 +184,9 @@ class SharingDialog(QDialog):
     def _on_save(self) -> None:
         access = plan_sharing_change(self._current, self._chosen())
         to_share, to_unshare = plan_group_share_changes(
-            self._initial_groups, self._chosen_groups()
+            self._initial_groups,
+            self._chosen_groups(),
+            [group_id for group_id, _box in self._group_boxes],
         )
         if access is None and not to_share and not to_unshare:
             self.accept()

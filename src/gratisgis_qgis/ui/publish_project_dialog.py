@@ -43,15 +43,17 @@ from ..log import get_logger
 from ..offline.clone import read_clone_source
 from ..portal import get_client
 from ..publish.group_share import (
+    CANNOT_SEE,
+    already_on_portal_question,
     cannot_open_for_access_text,
-    cannot_open_sentence,
     cannot_open_text,
+    check_failed_text,
     closed_layers_for_groups,
     layers_closed_to_everyone,
+    left_as_they_were_text,
     share_closed_layers,
     share_failure_text,
     share_item_with_groups,
-    share_question,
 )
 from ..publish.project_to_map import (
     CanvasLayer,
@@ -685,43 +687,59 @@ class PublishProjectDialog(QDialog):
                 return
             chosen: dict[str, list[tuple[str, str]]] = {}
             unopened: list[tuple[str, list[str]]] = []
+            cannot_see: list[tuple[str, list[str]]] = []
             for group, layers in closed.items():
                 name = self._group_names.get(group, group)
-                titles = [t for _i, t in layers]
-                answer = QMessageBox.question(
-                    self,
-                    "Layers the group cannot open",
-                    f"{cannot_open_sentence(name, titles)}\n\n"
-                    f"{share_question(name, len(titles))}",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer == QMessageBox.StandardButton.Yes:
-                    chosen[group] = layers
-                else:
-                    unopened.append((group, titles))
+                # A layer this person cannot even see cannot be shared by
+                # them: it is not asked about, only warned about.
+                askable = [(i, t) for i, t in layers if t != CANNOT_SEE]
+                if askable:
+                    answer = QMessageBox.question(
+                        self,
+                        "Layers the group cannot open",
+                        already_on_portal_question(name, [t for _i, t in askable]),
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No,
+                    )
+                    if answer == QMessageBox.StandardButton.Yes:
+                        chosen[group] = askable
+                    else:
+                        unopened.append((group, [t for _i, t in askable]))
+                if len(askable) != len(layers):
+                    # Not asked about (this person cannot see them, so
+                    # cannot share them): warned about, not "chosen".
+                    cannot_see.append((group, [t for _i, t in layers if t == CANNOT_SEE]))
             self._summary_label.setText("Creating map item on the portal...")
             self._create_map(
                 profile, title, description, data, access, group_ids, chosen, unopened,
                 layer_item_ids,
                 check_note,
+                cannot_see,
             )
 
         if not (group_ids and layer_item_ids):
             begin({})
             return
         self._summary_label.setText("Checking who can open the map's layers...")
+        def check_failed(exc: BaseException) -> None:
+            if self._closed:
+                return
+            self._set_busy(False)
+            QMessageBox.warning(
+                self,
+                "Not published",
+                check_failed_text(
+                    [self._group_names.get(g, g) for g in group_ids], format_error(exc)
+                ),
+            )
+
         run_in_task(
             "GratisGIS: check layer sharing",
             lambda _h: closed_layers_for_groups(
                 get_client(profile), layer_item_ids, group_ids
             ),
             begin,
-            lambda exc: begin(
-                {},
-                "Not done: could not check the layers for the groups: "
-                + format_error(exc),
-            ),
+            check_failed,
             cancelable=False,
         )
 
@@ -737,10 +755,14 @@ class PublishProjectDialog(QDialog):
         unopened: list[tuple[str, list[str]]],
         layer_item_ids: list[str],
         check_note: str = "",
+        cannot_see: list[tuple[str, list[str]]] | None = None,
     ) -> None:
         share_failed: list[str] = []
         not_done: list[tuple[str, list[str]]] = []
         access_lines: list[str] = [check_note] if check_note else []
+        not_done_always = cannot_open_text(cannot_see or [], self._group_names)
+        if not_done_always:
+            access_lines.append(not_done_always)
 
         def create(_handle) -> ItemSummary:
             client = get_client(profile)
@@ -771,7 +793,7 @@ class PublishProjectDialog(QDialog):
                 return
             self._set_busy(False)
             left = "\n".join(
-                cannot_open_sentence(self._group_names.get(g, g), t) for g, t in unopened
+                left_as_they_were_text(self._group_names.get(g, g), t) for g, t in unopened
             )
             note = "\n\n".join(
                 t
