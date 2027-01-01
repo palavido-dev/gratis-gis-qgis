@@ -15,6 +15,9 @@ for the client library; the QGIS plugin uses its own version line in
   the publish map dialog list the groups you belong to. Tick any to share
   the new item with them as it is created. If the portal refuses a group,
   the message says which, and "Sharing..." on the item can try again.
+  Publishing a map also shares its private layers with those groups, so
+  they do not open a map with layers missing; a layer the portal will not
+  share is named ("Not done: ...").
 - **Choose who can see a published map.** The publish map dialog now asks
   for Private, Your organization or Public (it was always Private).
 - **Browse by group.** Each connection in the Browser panel has a Groups

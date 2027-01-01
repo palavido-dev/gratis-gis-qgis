@@ -13,7 +13,7 @@ import pytest
 
 from gratisgis_qgis.publish.group_share import (
     cannot_open_text,
-    layers_groups_cannot_open,
+    open_layers_for_groups,
     share_failure_text,
     share_item_with_groups,
 )
@@ -241,7 +241,10 @@ class TestRasterPipelineSharesWithGroups:
 
 
 class _Client:
-    def __init__(self, deps: Any, shares: dict[str, list[str]]) -> None:
+    def __init__(self, deps: Any, shares: dict[str, list[str]], refuse: set[str] | None = None) -> None:
+        self.shared: list[tuple[str, str]] = []
+        refused = refuse or set()
+
         def dependencies(_i: str) -> Any:
             if isinstance(deps, Exception):
                 raise deps
@@ -249,35 +252,55 @@ class _Client:
 
         def list_group_shares(i: str) -> list[str]:
             if i not in shares:
-                raise RuntimeError("403")
+                raise RuntimeError("no answer")
             return shares[i]
 
+        def share_with_group(i: str, g: str) -> None:
+            if i in refused:
+                raise RuntimeError("403")
+            self.shared.append((i, g))
+
         self.items = SimpleNamespace(
-            dependencies=dependencies, list_group_shares=list_group_shares
+            dependencies=dependencies,
+            list_group_shares=list_group_shares,
+            share_with_group=share_with_group,
         )
 
 
-class TestLayersGroupsCannotOpen:
-    def test_a_private_layer_not_shared_with_the_group_is_named(self) -> None:
-        c = _Client(
-            [
-                {"id": "a", "title": "Parcels", "access": "private"},
-                {"id": "b", "title": "Roads", "access": "private"},
-                {"id": "c", "title": "Open", "access": "org"},
-            ],
-            {"a": ["g1"], "b": []},
+_DEPS = [
+    {"id": "a", "title": "Parcels", "access": "private"},
+    {"id": "b", "title": "Roads", "access": "private"},
+    {"id": "c", "title": "Open", "access": "org"},
+]
+
+
+class TestOpenLayersForGroups:
+    def test_layers_the_group_cannot_open_are_shared_with_it(self) -> None:
+        c = _Client(_DEPS, {"a": ["g1"], "b": []})
+        assert open_layers_for_groups(c, "m", ["g1"]) == []
+        assert c.shared == [("b", "g1")]
+
+    def test_a_refusal_is_reported_by_group(self) -> None:
+        c = _Client(_DEPS, {"a": [], "b": []}, refuse={"b"})
+        assert open_layers_for_groups(c, "m", ["g1"]) == [("g1", ["Roads"])]
+
+    def test_a_layer_the_portal_does_not_answer_for_counts_as_closed(self) -> None:
+        c = _Client(_DEPS, {"b": ["g1"]})
+        open_layers_for_groups(c, "m", ["g1"])
+        assert c.shared == [("a", "g1")]
+
+    def test_lookup_failure_or_no_groups_does_nothing(self) -> None:
+        assert open_layers_for_groups(_Client(RuntimeError("x"), {}), "m", ["g1"]) == []
+        assert open_layers_for_groups(_Client(_DEPS, {}), "m", []) == []
+
+
+class TestCannotOpenText:
+    def test_single_and_plural_wording_match_the_pro_add_in(self) -> None:
+        one = cannot_open_text([("g1", ["Roads"])], {"g1": "Crew"})
+        assert one == (
+            "Not done: People in Crew cannot open this layer the map uses, "
+            "so they would see the map without it: Roads."
         )
-        assert layers_groups_cannot_open(c, "m", ["g1"]) == [("Roads", ["g1"])]
-
-    def test_lookup_failures_block_nothing(self) -> None:
-        assert layers_groups_cannot_open(_Client(RuntimeError("x"), {}), "m", ["g1"]) == []
-        c = _Client([{"id": "a", "title": "P", "access": "private"}], {})
-        assert layers_groups_cannot_open(c, "m", ["g1"]) == []
-
-    def test_no_groups_asks_nothing(self) -> None:
-        assert layers_groups_cannot_open(_Client([], {}), "m", []) == []
-
-    def test_text_names_layer_and_group(self) -> None:
-        text = cannot_open_text([("Roads", ["g1"])], {"g1": "Crew"})
-        assert '"Roads": Crew' in text and "Share the layers" in text
+        many = cannot_open_text([("g1", ["a", "b", "c", "d", "e", "f", "g"])], {"g1": "Crew"})
+        assert "these layers the map uses" in many and "a, b, c, d, e and 2 more." in many
         assert cannot_open_text([], {}) == ""

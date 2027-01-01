@@ -44,7 +44,7 @@ from ..offline.clone import read_clone_source
 from ..portal import get_client
 from ..publish.group_share import (
     cannot_open_text,
-    layers_groups_cannot_open,
+    open_layers_for_groups,
     share_failure_text,
     share_item_with_groups,
 )
@@ -653,7 +653,7 @@ class PublishProjectDialog(QDialog):
         access = self._map_access_combo.currentData() or "private"
         group_ids = chosen_group_ids(self._group_boxes)
         share_failed: list[str] = []
-        blocked: list[tuple[str, list[str]]] = []
+        not_done: list[tuple[str, list[str]]] = []
 
         def create(_handle) -> ItemSummary:
             client = get_client(profile)
@@ -666,7 +666,7 @@ class PublishProjectDialog(QDialog):
             )
             share_failed.extend(share_item_with_groups(client, item.id, group_ids))
             shared_ok = [g for g in group_ids if g not in share_failed]
-            blocked.extend(layers_groups_cannot_open(client, item.id, shared_ok))
+            not_done.extend(open_layers_for_groups(client, item.id, shared_ok))
             return item
 
         def done(item: ItemSummary) -> None:
@@ -678,7 +678,7 @@ class PublishProjectDialog(QDialog):
                 t
                 for t in (
                     share_failure_text(share_failed, self._group_names),
-                    cannot_open_text(blocked, self._group_names),
+                    cannot_open_text(not_done, self._group_names),
                 )
                 if t
             )
