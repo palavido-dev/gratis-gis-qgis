@@ -299,14 +299,6 @@ about publishing it first, and that the per-row **"Publish as data
 layer..."** button opens the publish dialog with that layer already
 selected.
 
-**Release check for 1.1.0 (publish changes):** before the plugin goes to
-the catalog, publish a project that has a layer with simple field labels
-turned on and a layer with a visibility scale range (and a label scale
-range). Open the published map in the portal and confirm the camera is
-where QGIS showed it (not the world view), the labels appear, the layer
-only draws inside its scale range, and the sharing choices read Private,
-Your organization and Public.
-
 ---
 
 ## Test 8. Sign out and back in (3 min)
@@ -372,6 +364,38 @@ What to record either way:
 
 Either way I want to know whether a master-password prompt appeared,
 how many times, and whether the layers drew.
+
+---
+
+## Release checks for 1.1.0 (new features, no earlier test covers them)
+
+Run these once on the release candidate, before the plugin goes to the
+catalog.
+
+1. **Publish (labels, scale range, camera).** Publish a project that has a
+   layer with simple field labels turned on and a layer with a visibility
+   scale range (and a label scale range). Open the published map in the
+   portal and confirm the camera is where QGIS showed it (not the world
+   view), the labels appear, the layer only draws inside its scale range,
+   and the sharing choices read Private, Your organization and Public.
+2. **Browse by group.** In the Browser panel, open a connection's **Groups**
+   folder. It should list only the groups you belong to, and each group
+   should list the layers, maps and basemaps shared with it, in the usual
+   type folders. Add one layer from a group to the canvas.
+3. **Only mine.** In the search panel tick **Only mine**: only items you own
+   remain. Untick it and the others return. Sign out of another
+   connection and confirm its old results are gone.
+4. **Long folders.** Open a folder or search with more than 200 items: all
+   of them list, and a folder that is still cut short says so on its last
+   row.
+5. **Restore to a time.** Right-click a portal data layer and choose
+   **Restore to a time...**. With restore switched on in the portal and
+   your account allowed, the portal's restore page for that layer opens.
+   With it off, or with an account that may not restore, the plugin says
+   so instead of opening anything.
+
+(Group sharing when publishing, "what uses this" and updating a published
+map land in 1.1.0 too; add a check for each once they are merged.)
 
 ---
 
