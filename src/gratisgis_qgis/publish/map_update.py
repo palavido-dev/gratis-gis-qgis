@@ -30,6 +30,9 @@ CHANGED_ON_PORTAL = (
     "The map was changed on the portal after it was read, so nothing was "
     "written. Open the update again to start from the latest version."
 )
+TOO_OLD = (
+    "This portal is too old to update a map safely. It needs version 2.7.0 or later."
+)
 STYLING_KEPT = (
     "Styling on the portal was kept for every layer that was already there. "
     "Restyling in QGIS does not change it."
@@ -54,10 +57,51 @@ def collections_unchecked(why: str) -> str:
     )
 
 
-def _source_key(entry: dict[str, Any]) -> str:
-    """Identity of what a layer draws: the same source item and layer."""
-    source = entry.get("source")
-    return json.dumps(source, sort_keys=True, default=str) if source is not None else ""
+def _norm_url(url: object) -> str:
+    """A service URL compared without case, query string or trailing slash."""
+    return str(url or "").split("?", 1)[0].rstrip("/").lower()
+
+
+def same_source(a: object, b: object) -> bool:
+    """Whether two layer sources draw the same thing.
+
+    Stored sources carry extra keys (tile URL, bounding box, a resolved
+    service item), so comparing them whole would make a layer that is
+    still in the project look new. A data layer is its item and layer
+    key (a missing key on either side means the item's only layer); a
+    tile layer is its item; a service is its URL (normalised) and layer.
+    """
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return a == b
+    kind = a.get("kind")
+    if kind != b.get("kind"):
+        return False
+    if kind == "data-layer":
+        if a.get("itemId") != b.get("itemId"):
+            return False
+        ka, kb = a.get("layerKey"), b.get("layerKey")
+        return not ka or not kb or ka == kb
+    if kind == "tile":
+        return a.get("itemId") == b.get("itemId")
+    if kind == "arcgis-rest":
+        return _norm_url(a.get("url")) == _norm_url(b.get("url")) and str(
+            a.get("layerId")
+        ) == str(b.get("layerId"))
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(
+        b, sort_keys=True, default=str
+    )
+
+
+def _unique_id(wanted: object, taken: set[str]) -> str:
+    """An entry id no stored entry uses: the server matches field marks
+    on entry id, so a fresh layer must never inherit one."""
+    base = str(wanted or "layer")
+    candidate, n = base, 1
+    while candidate in taken:
+        n += 1
+        candidate = f"{base}-{n}"
+    taken.add(candidate)
+    return candidate
 
 
 def _has_mark(entry: dict[str, Any]) -> bool:
@@ -121,8 +165,8 @@ def removal_candidates(
 ) -> list[dict[str, Any]]:
     """Stored layers whose source is no longer in the project."""
     old = stored_layers(stored) or []
-    wanted = {_source_key(e) for e in project_data.get("layers", []) if isinstance(e, dict)}
-    return [e for e in old if _source_key(e) not in wanted]
+    wanted = [e.get("source") for e in project_data.get("layers", []) if isinstance(e, dict)]
+    return [e for e in old if not any(same_source(e.get("source"), w) for w in wanted)]
 
 
 def merge_map(
@@ -140,21 +184,27 @@ def merge_map(
     if old is None:
         raise ValueError(NO_LAYER_LIST)
     new_layers = [e for e in project_data.get("layers", []) if isinstance(e, dict)]
-    old_by_key: dict[str, list[dict[str, Any]]] = {}
-    for entry in old:
-        old_by_key.setdefault(_source_key(entry), []).append(entry)
+    taken_ids = {str(e.get("id")) for e in old}
 
     result = MapMerge(data=dict(stored))
     matched_ids: set[int] = set()
     added_entries: list[dict[str, Any]] = []
     for entry in new_layers:
-        bucket = old_by_key.get(_source_key(entry)) or []
-        hit = next((o for o in bucket if id(o) not in matched_ids), None)
+        hit = next(
+            (
+                o
+                for o in old
+                if id(o) not in matched_ids
+                and same_source(o.get("source"), entry.get("source"))
+            ),
+            None,
+        )
         if hit is not None:
             matched_ids.add(id(hit))
             result.kept.append(_title(hit))
         else:
             fresh = json.loads(json.dumps(entry))
+            fresh["id"] = _unique_id(fresh.get("id"), taken_ids)
             interactions = fresh.setdefault("interactions", {})
             if isinstance(interactions, dict):
                 interactions["editingEnabled"] = False
@@ -227,4 +277,8 @@ def write_update(client: Any, item_id: str, data: dict[str, Any], updated_at: st
     except PortalError as exc:
         if exc.status == 409:
             raise UpdateRefused(CHANGED_ON_PORTAL) from exc
+        if exc.status == 400 and "expectedUpdatedAt" in str(exc):
+            # Portals before 2.7.0 do not know the field and refuse the
+            # whole request, so nothing was written.
+            raise UpdateRefused(TOO_OLD) from exc
         raise

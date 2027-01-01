@@ -73,7 +73,7 @@ class UpdateMapDialog(QDialog):
         self._buttons = buttons
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Map to update:"))
+        layout.addWidget(QLabel("Map to update (the maps you own):"))
         layout.addWidget(self._combo)
         layout.addWidget(self._take_out)
         layout.addWidget(note)

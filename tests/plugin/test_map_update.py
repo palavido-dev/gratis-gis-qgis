@@ -16,6 +16,7 @@ from gratisgis_qgis.publish.map_update import (
     merge_map,
     read_for_update,
     removal_candidates,
+    same_source,
     stored_layers,
     write_update,
 )
@@ -165,4 +166,45 @@ class TestReadAndWrite:
     def test_other_errors_pass_through(self) -> None:
         c = _client(_BODY, update=PortalError("boom", status=500))
         with pytest.raises(PortalError):
+            write_update(c, "m", {}, "T")
+
+
+class TestSourceMatching:
+    def test_extra_keys_on_a_stored_tile_source_still_match(self) -> None:
+        stored = {"kind": "tile", "itemId": "T", "tileUrl": "https://x/{z}", "bboxWgs84": [1, 2, 3, 4], "maxZoom": 14}
+        assert same_source(stored, {"kind": "tile", "itemId": "T", "tileUrl": "https://other"})
+        assert not same_source(stored, {"kind": "tile", "itemId": "U"})
+
+    def test_a_data_layer_matches_on_item_and_layer_key_or_the_only_layer(self) -> None:
+        a = {"kind": "data-layer", "itemId": "A", "layerKey": "l1", "relate": {"x": 1}}
+        assert same_source(a, {"kind": "data-layer", "itemId": "A", "layerKey": "l1"})
+        assert same_source(a, {"kind": "data-layer", "itemId": "A"})
+        assert not same_source(a, {"kind": "data-layer", "itemId": "A", "layerKey": "l2"})
+        assert not same_source(a, {"kind": "tile", "itemId": "A"})
+
+    def test_a_service_matches_on_its_url_and_layer_not_its_extras(self) -> None:
+        a = {"kind": "arcgis-rest", "url": "https://h/rest/Svc/MapServer/", "layerId": 2, "sourceItemId": "S"}
+        b = {"kind": "arcgis-rest", "url": "HTTPS://h/rest/Svc/MapServer?f=json", "layerId": "2", "serviceType": "MapServer"}
+        assert same_source(a, b)
+        assert not same_source(a, {**b, "layerId": 3})
+
+    def test_a_stored_layer_with_extra_keys_is_kept_not_duplicated(self) -> None:
+        stored = {"layers": [{**_entry("s1", "A", "Parcels"), "source": {"kind": "data-layer", "itemId": "A", "layerKey": "l", "relate": {}}}]}
+        project = {"layers": [_entry("qgis-0-parcels", "A", "Parcels")]}
+        m = merge_map(stored, project, remove_missing=True)
+        assert [e["id"] for e in m.data["layers"]] == ["s1"]
+        assert m.added == [] and m.removed == []
+        assert removal_candidates(stored, project) == []
+
+    def test_an_added_layer_never_takes_a_stored_entry_id(self) -> None:
+        stored = {"layers": [_entry("qgis-0-roads", "B", "Roads", mark=True)]}
+        project = {"layers": [_entry("qgis-0-roads", "C", "Other roads")]}
+        m = merge_map(stored, project)
+        ids = [e["id"] for e in m.data["layers"]]
+        assert len(set(ids)) == 2 and ids[1] == "qgis-0-roads"
+        assert ids[0] != "qgis-0-roads"
+
+    def test_an_old_portal_gets_a_plain_sentence(self) -> None:
+        c = _client(_BODY, update=PortalError("property expectedUpdatedAt should not exist", status=400))
+        with pytest.raises(UpdateRefused, match=r"needs version 2\.7\.0"):
             write_update(c, "m", {}, "T")
