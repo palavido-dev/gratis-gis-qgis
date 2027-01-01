@@ -81,31 +81,59 @@ def invalidate(profile_or_id: ConnectionProfile | str) -> None:
             client.close()
 
 
+PAGE_SIZE = 1000
+"""The most rows the portal returns for one request."""
+
+MAX_ITEMS = 5000
+"""Where paging stops, so one huge portal cannot stall a folder."""
+
+
+class ItemRows(list[ItemSummary]):
+    """A list of items that knows whether it was cut short."""
+
+    truncated: bool = False
+
+
 def list_items(
     profile: ConnectionProfile,
     *,
     types: list[ItemType] | None = None,
     query: str | None = None,
     owner_id: str | None = None,
-    limit: int = 200,
-) -> list[ItemSummary]:
+    shared_with_group_id: str | None = None,
+    limit: int = MAX_ITEMS,
+) -> ItemRows:
     """Items the signed-in user can see for this connection.
+
+    Pages through the portal (it pages by offset) until a short page
+    or ``limit`` rows. The result's ``truncated`` flag says the limit
+    was reached with more possibly waiting, so a folder can say so.
 
     Empty list when the profile is not discovered or not signed in;
     callers should not blow up the Browser tree on a fresh profile.
     Network and auth failures still raise so the tree / dock can
     render a per-surface error row.
     """
+    rows = ItemRows()
     if not profile.is_discovered or not profile.authcfg_id:
         _log.debug("list_items: profile not discovered or not signed in: %s", profile.name)
-        return []
-    out = get_client(profile).items.list(
-        types=types,
-        query=query,
-        owner_id=owner_id,
-        limit=limit,
-    )
-    return list(out.items)
+        return rows
+    client = get_client(profile)
+    while len(rows) < limit:
+        want = min(PAGE_SIZE, limit - len(rows))
+        page = client.items.list(
+            types=types,
+            query=query,
+            owner_id=owner_id,
+            shared_with_group_id=shared_with_group_id,
+            limit=want,
+            offset=len(rows),
+        ).items
+        rows.extend(page)
+        if len(page) < want:
+            return rows
+    rows.truncated = True
+    return rows
 
 
 def get_item(profile: ConnectionProfile, item_id: str) -> dict[str, Any] | None:

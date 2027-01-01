@@ -13,6 +13,17 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Browse by group.** Each connection in the Browser panel has a Groups
+  folder. It lists the groups you can see, and each group lists the layers,
+  maps and basemaps shared with it, in the same type folders as the other
+  folders.
+- **Only mine in the search panel.** A tick box next to Search shows only
+  the items you own. The type filter (maps, data layers and so on) was
+  already there.
+- **Restore to a time.** Right-click a portal data layer (or one of its
+  layers) and choose Restore to a time... to open the portal's restore page
+  for that layer. The plugin first checks that you may, and that the portal
+  has it switched on, and says so if not.
 - **Sync offers to put back a portal id that was cleared.** Blanking a
   row's `_portal_id` (the field calculator, Refactor fields, a paste)
   made Sync delete the portal feature and create it again, losing its
@@ -35,16 +46,6 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Fixed
 
-- **Edits to rows with a date could not be synced.** A filled date or
-  date-and-time field (QDate, QDateTime) was sent as its Python repr,
-  "PyQt6.QtCore.QDateTime(2026, 12, 6, ...)", and the portal refused the
-  whole update with HTTP 400. Because an update sends every attribute,
-  this blocked any edit to such a row, even one that only changed a text
-  field. Dates now go out as ISO 8601, date-and-time values keep their
-  time zone (local time is sent with its UTC offset), and an empty Qt
-  date goes out as null. The attribute hash used to spot local edits is
-  unchanged, so existing clones don't read every dated row as edited
-  after the update.
 - **Sync opens on the layer you right-clicked.** A cloned layer used to
   open with the live portal layer selected and say "Nothing to push"
   until the Layer list was switched. If the right-clicked layer cannot be
@@ -55,6 +56,13 @@ for the client library; the QGIS plugin uses its own version line in
   tells you to sign in again (or shows "Token refresh failed: HTTP 400" on
   every Browser folder); it says the portal could not be reached. A failed
   refresh now writes the reason the sign-in service gave to the plugin log.
+- **Long folders and searches no longer stop at 200 items.** The
+  plugin asked the portal for a page cursor it does not use. It now pages
+  by offset, and says so on a last row when a folder is cut short.
+- **Groups lists only your groups.** It also showed every organization
+  and public group you are not in.
+- **Search results clear when connections change**, so a signed-out
+  portal's results no longer stay listed.
 - **A published map keeps its camera.** The map's center and zoom were
   written inside a `view` block that the portal does not read, so a
   map published from QGIS opened at the portal's world default. They
@@ -67,9 +75,23 @@ for the client library; the QGIS plugin uses its own version line in
   map in QGIS uses the same figure, so a map still lands where it was.
 - **Two layers with the same name no longer share a layer id** in a
   published map.
+- **Edits to rows with a date could not be synced.** A filled date or
+  date-and-time field (QDate, QDateTime) was sent as its Python repr,
+  "PyQt6.QtCore.QDateTime(2026, 12, 6, ...)", and the portal refused the
+  whole update with HTTP 400. Because an update sends every attribute,
+  this blocked any edit to such a row, even one that only changed a text
+  field. Dates now go out as ISO 8601, date-and-time values keep their
+  time zone (local time is sent with its UTC offset), and an empty Qt
+  date goes out as null. The attribute hash used to spot local edits is
+  unchanged, so existing clones don't read every dated row as edited
+  after the update.
 
 ### Changed
 
+- **Shared uses the portal's own list.** The Shared folder showed every
+  organization item you do not own. It now shows what people actually shared
+  with you, directly or through a group, including items that are otherwise
+  private. A portal too old to have the list keeps the old behaviour.
 - **A published map carries every layer setting block**, not only the
   source and symbols, and now also each layer's simple field labels and
   its visibility scale range (and label scale range). Label expressions,

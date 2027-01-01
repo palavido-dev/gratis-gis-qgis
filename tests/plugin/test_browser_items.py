@@ -963,7 +963,9 @@ class TestFeatureSurfaceRouting:
             collection_id="c2", label="Summary",
             has_geometry=False, layer_id="summary",
         )
-        assert table.actions(None) == []
+        table.actions(None)
+        # A table has nothing to add as a layer variant, but can still be restored.
+        assert recorded == ["Restore to a time..."]
 
 
 class TestFeatureDefaultRouting:
@@ -1060,4 +1062,4 @@ class TestFeatureDefaultRouting:
             feature_count=10,
         )
         leaf.actions(None)
-        assert recorded == ["Add as fast tiles"]
+        assert recorded == ["Add as fast tiles", "Restore to a time..."]

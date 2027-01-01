@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import builtins
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from gratisgis_client.models.item import (
     Item,
@@ -35,9 +36,11 @@ class ItemsEndpoint:
         access: ItemSharingScope | None = None,
         folder_id: str | None = None,
         owner_id: str | None = None,
+        shared_with_group_id: str | None = None,
         query: str | None = None,
         limit: int = 50,
         cursor: str | None = None,
+        offset: int = 0,
     ) -> ItemList:
         """List items the caller can see.
 
@@ -54,16 +57,47 @@ class ItemsEndpoint:
             params["folderId"] = folder_id
         if owner_id:
             params["ownerId"] = owner_id
+        if shared_with_group_id:
+            params["sharedWithGroupId"] = shared_with_group_id
         if query:
             params["q"] = query
         if cursor:
             params["cursor"] = cursor
+        if offset:
+            # The portal pages by offset; ``cursor`` is ignored by it.
+            params["offset"] = offset
         body = self._http.request_json("GET", "/items", params=params)
         # Portal returns either a bare array or a paginated object.
         # Normalize both into ItemList so callers don't have to care.
         if isinstance(body, list):
             return ItemList(items=[ItemSummary.from_api(it) for it in body])
         return ItemList.from_api(body)
+
+    def shared_with_me_ids(self) -> builtins.list[str]:
+        """Ids of the items other people shared with the caller, directly
+        or through a group (GET /items/shared-with-me).
+
+        The portal sends titles and types only, so this is used to pick
+        out of the full list rather than to build rows. Raises
+        ``PortalError`` on a portal too old to have the route.
+        """
+        body = self._http.request_json("GET", "/items/shared-with-me")
+        rows = body if isinstance(body, builtins.list) else []
+        return [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
+
+    def restore_available(self, item_id: str, layer_id: str) -> bool:
+        """Whether Restore to a time can open for this layer.
+
+        The portal answers 404 while the feature is off (and on a portal
+        too old to have it) and 403 to anyone but the layer's owner or an
+        administrator; both raise ``PortalError`` with that status.
+        """
+        body = self._http.request_json(
+            "GET",
+            f"/items/{quote(item_id, safe='')}/layers/{quote(layer_id, safe='')}"
+            "/restore/available",
+        )
+        return isinstance(body, dict) and body.get("available") is True
 
     def get(self, item_id: str) -> Item:
         """Fetch a single item envelope by id."""

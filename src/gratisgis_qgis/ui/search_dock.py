@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from qgis.PyQt.QtCore import Qt  # type: ignore[import-not-found]
 from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QHBoxLayout,
@@ -50,6 +51,9 @@ if TYPE_CHECKING:
     from qgis.gui import QgisInterface  # type: ignore[import-not-found]
 
 _log = get_logger(__name__)
+
+SEARCH_LIMIT = 500
+"""Search shows this many rows at most; the rest need a narrower search."""
 
 
 # The user-facing type filter. None means "any (QGIS-consumable)
@@ -98,6 +102,9 @@ class GratisGISSearchDock(QDockWidget):
         self._query_input.setPlaceholderText("Search by title, description, or tag")
         self._query_input.returnPressed.connect(self._on_search)
 
+        self._only_mine = QCheckBox("Only mine")
+        self._only_mine.setToolTip("Show only the items you own.")
+
         self._search_btn = QPushButton("Search")
         self._search_btn.clicked.connect(self._on_search)
 
@@ -109,6 +116,7 @@ class GratisGISSearchDock(QDockWidget):
 
         mid_row = QHBoxLayout()
         mid_row.addWidget(self._query_input, 5)
+        mid_row.addWidget(self._only_mine)
         mid_row.addWidget(self._search_btn)
 
         # ----- Results list -----
@@ -142,6 +150,10 @@ class GratisGISSearchDock(QDockWidget):
         without restarting the plugin.
         """
         self._reload_connections()
+        # Whatever was listed came from a sign-in that may be gone now.
+        self._search_seq += 1
+        self._results.clear()
+        self._status.setText("")
 
     # ----- Internals -----
 
@@ -185,6 +197,14 @@ class GratisGISSearchDock(QDockWidget):
 
         query = self._query_input.text().strip() or None
         type_filter = self._selected_type()
+        owner_id: str | None = None
+        if self._only_mine.isChecked():
+            owner_id = profile.user_id or None
+            if owner_id is None:
+                self._status.setText(
+                    "Sign in again to use Only mine. This sign-in does not say who you are."
+                )
+                return
 
         self._search_seq += 1
         seq = self._search_seq
@@ -197,13 +217,15 @@ class GratisGISSearchDock(QDockWidget):
                 profile,
                 types=[type_filter] if type_filter else None,
                 query=query,
+                owner_id=owner_id,
+                limit=SEARCH_LIMIT,
             )
 
         def done(items: list[ItemSummary]) -> None:
             if seq != self._search_seq:
                 return
             self._search_btn.setEnabled(True)
-            self._render_results(items)
+            self._render_results(items, bool(getattr(items, "truncated", False)))
 
         def failed(exc: BaseException) -> None:
             if seq != self._search_seq:
@@ -214,7 +236,7 @@ class GratisGISSearchDock(QDockWidget):
 
         run_in_task("GratisGIS search", fetch, done, failed, cancelable=False)
 
-    def _render_results(self, items: list[ItemSummary]) -> None:
+    def _render_results(self, items: list[ItemSummary], truncated: bool = False) -> None:
         # Trim to types QGIS can actually consume so the result
         # list doesn't show items (forms, dashboards, web apps,
         # themes, templates, pick lists, boundaries) the user has
@@ -226,7 +248,12 @@ class GratisGISSearchDock(QDockWidget):
             row.setData(Qt.ItemDataRole.UserRole, it.to_api_dict())
             row.setToolTip(_format_tooltip(it))
             self._results.addItem(row)
-        self._status.setText(f"{len(items)} result(s).")
+        note = (
+            f" Showing the first {SEARCH_LIMIT}; narrow the search to see others."
+            if truncated
+            else ""
+        )
+        self._status.setText(f"{len(items)} result(s).{note}")
 
     def _on_double_click(self, item: QListWidgetItem) -> None:
         """Add the picked item to the canvas the same way the tree does.
