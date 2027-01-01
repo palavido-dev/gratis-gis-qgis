@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from ..log import get_logger
 from ..portal import get_client
 from ..tasks import TaskCancelledError, TaskHandle
+from .group_share import share_item_with_groups
 from .vector import build_data_layer_envelope, layer_from_probe
 
 if TYPE_CHECKING:
@@ -91,6 +92,9 @@ class VectorPublishOutcome:
     jobs: tuple[Any, ...] = ()
     """Every enqueued job, matching ``layer_ids`` by index."""
 
+    share_failed: tuple[str, ...] = ()
+    """Group ids the portal would not share the item with."""
+
 
 def run_vector_pipeline(
     handle: TaskHandle,
@@ -102,6 +106,7 @@ def run_vector_pipeline(
     access: str,
     cleanup_notes: list[str],
     delete_gpkg: bool = True,
+    group_ids: list[str] | None = None,
 ) -> VectorPublishOutcome:
     """Export, stage, probe, create the item, enqueue. In order.
 
@@ -198,12 +203,14 @@ def run_vector_pipeline(
         raise
 
     handle.set_progress(PCT_ENQUEUED)
+    share_failed = share_item_with_groups(client, item.id, group_ids)
     return VectorPublishOutcome(
         item_id=item.id,
         layer_id=v3_layers[0].id,
         job=jobs[0],
         layer_ids=tuple(layer.id for layer in v3_layers),
         jobs=tuple(jobs),
+        share_failed=tuple(share_failed),
     )
 
 

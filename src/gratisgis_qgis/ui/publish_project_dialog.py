@@ -20,6 +20,7 @@ from qgis.core import (  # type: ignore[import-not-found]
 )
 from qgis.PyQt.QtCore import QSize, Qt  # type: ignore[import-not-found]
 from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -41,6 +42,17 @@ from gratisgis_client.models.item import ItemSummary
 from ..log import get_logger
 from ..offline.clone import read_clone_source
 from ..portal import get_client
+from ..publish.group_share import (
+    cannot_open_for_access_text,
+    cannot_open_sentence,
+    cannot_open_text,
+    closed_layers_for_groups,
+    layers_closed_to_everyone,
+    share_closed_layers,
+    share_failure_text,
+    share_item_with_groups,
+    share_question,
+)
 from ..publish.project_to_map import (
     CanvasLayer,
     CanvasViewport,
@@ -55,6 +67,12 @@ from ..publish.project_to_map import (
 from ..publish.source import PUBLISHED_ITEM_PROPERTY, PUBLISHED_LAYER_PROPERTY
 from ..settings import ConnectionProfile, ConnectionStore
 from ..tasks import format_error, run_in_task
+from .group_picker import (
+    chosen_group_ids,
+    fill_group_box,
+    load_groups,
+    make_group_box,
+)
 
 if TYPE_CHECKING:
     from qgis.gui import QgisInterface  # type: ignore[import-not-found]
@@ -100,6 +118,17 @@ class PublishProjectDialog(QDialog):
         form.addRow("Portal:", self._connection_combo)
         form.addRow("Map title:", self._title_input)
         form.addRow("Description:", self._description_input)
+        self._map_access_combo = QComboBox()
+        self._map_access_combo.addItem("Private", "private")
+        self._map_access_combo.addItem("Your organization", "org")
+        self._map_access_combo.addItem("Public", "public")
+        form.addRow("Access:", self._map_access_combo)
+        self._group_boxes: list[tuple[str, QCheckBox]] = []
+        self._group_names: dict[str, str] = {}
+        self._group_box, self._group_layout = make_group_box(self)
+        form.addRow("", self._group_box)
+        self._connection_combo.currentIndexChanged.connect(self._reload_groups)
+        self._reload_groups()
 
         # ----- Layer audit -----
         self._included_list = QListWidget()
@@ -207,6 +236,26 @@ class PublishProjectDialog(QDialog):
             not busy and self._bulk_add_button.isVisible()
         )
         self._connection_combo.setEnabled(not busy)
+
+    def _reload_groups(self) -> None:
+        """Offer the groups of the chosen portal, once it has answered."""
+        name = self._connection_combo.currentData()
+        profile = self._store.get(name) if name else None
+        if profile is None or not profile.is_discovered:
+            fill_group_box(
+                self._group_box, self._group_layout, [], self._group_boxes
+            )
+            return
+
+        def show(groups: list[tuple[str, str]]) -> None:
+            if self._closed:
+                return
+            self._group_names = dict(groups)
+            fill_group_box(
+                self._group_box, self._group_layout, groups, self._group_boxes
+            )
+
+        load_groups(profile, show)
 
     def _populate_connection_combo(self) -> None:
         names = self._store.list_names()
@@ -604,26 +653,123 @@ class PublishProjectDialog(QDialog):
         data = dict(self._publish_translation().data)
 
         self._set_busy(True)
-        self._summary_label.setText("Creating map item on the portal...")
+        access = self._map_access_combo.currentData() or "private"
+        group_ids = chosen_group_ids(self._group_boxes)
+        layer_item_ids = _data_layer_item_ids(data)
+
+        def begin(
+            closed: dict[str, list[tuple[str, str]]], check_note: str = ""
+        ) -> None:
+            """Show which layers would stay closed and ask before opening
+            any of them up; the answer decides, the default is to leave
+            them as they are."""
+            if self._closed:
+                return
+            chosen: dict[str, list[tuple[str, str]]] = {}
+            unopened: list[tuple[str, list[str]]] = []
+            for group, layers in closed.items():
+                name = self._group_names.get(group, group)
+                titles = [t for _i, t in layers]
+                answer = QMessageBox.question(
+                    self,
+                    "Layers the group cannot open",
+                    f"{cannot_open_sentence(name, titles)}\n\n"
+                    f"{share_question(name, len(titles))}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    chosen[group] = layers
+                else:
+                    unopened.append((group, titles))
+            self._summary_label.setText("Creating map item on the portal...")
+            self._create_map(
+                profile, title, description, data, access, group_ids, chosen, unopened,
+                layer_item_ids,
+                check_note,
+            )
+
+        if not (group_ids and layer_item_ids):
+            begin({})
+            return
+        self._summary_label.setText("Checking who can open the map's layers...")
+        run_in_task(
+            "GratisGIS: check layer sharing",
+            lambda _h: closed_layers_for_groups(
+                get_client(profile), layer_item_ids, group_ids
+            ),
+            begin,
+            lambda exc: begin(
+                {},
+                "Not done: could not check the layers for the groups: "
+                + format_error(exc),
+            ),
+            cancelable=False,
+        )
+
+    def _create_map(
+        self,
+        profile: ConnectionProfile,
+        title: str,
+        description: str | None,
+        data: dict[str, object],
+        access: str,
+        group_ids: list[str],
+        to_share: dict[str, list[tuple[str, str]]],
+        unopened: list[tuple[str, list[str]]],
+        layer_item_ids: list[str],
+        check_note: str = "",
+    ) -> None:
+        share_failed: list[str] = []
+        not_done: list[tuple[str, list[str]]] = []
+        access_lines: list[str] = [check_note] if check_note else []
 
         def create(_handle) -> ItemSummary:
-            return get_client(profile).items.create(
+            client = get_client(profile)
+            item = client.items.create(
                 type="map",
                 title=title,
                 description=description,
                 data=data,
+                access=access,
             )
+            share_failed.extend(share_item_with_groups(client, item.id, group_ids))
+            ok = {g for g in group_ids if g not in share_failed}
+            not_done.extend(
+                share_closed_layers(client, {g: v for g, v in to_share.items() if g in ok})
+            )
+            try:
+                bad = layers_closed_to_everyone(client, layer_item_ids, access)
+                access_lines.append(cannot_open_for_access_text(access, bad))
+            except Exception as exc:
+                access_lines.append(
+                    f"Not done: could not check the layers of the map: {format_error(exc)}"
+                )
+            return item
 
         def done(item: ItemSummary) -> None:
             if self._closed:
                 _log.info("map %s created after the dialog closed", item.id)
                 return
             self._set_busy(False)
+            left = "\n".join(
+                cannot_open_sentence(self._group_names.get(g, g), t) for g, t in unopened
+            )
+            note = "\n\n".join(
+                t
+                for t in (
+                    share_failure_text(share_failed, self._group_names),
+                    cannot_open_text(not_done, self._group_names),
+                    left,
+                    *access_lines,
+                )
+                if t
+            )
             QMessageBox.information(
                 self,
                 "Published",
                 f"Map '{item.title}' created on the portal.\n\n"
-                f"Item id: {item.id}",
+                f"Item id: {item.id}" + (f"\n\n{note}" if note else ""),
             )
             self.accept()
 
@@ -636,6 +782,18 @@ class PublishProjectDialog(QDialog):
             QMessageBox.critical(self, "Publish failed", format_error(exc))
 
         run_in_task("GratisGIS: publish map", create, done, failed, cancelable=False)
+
+
+def _data_layer_item_ids(data: dict[str, object]) -> list[str]:
+    """Portal items the map's own layer list draws from."""
+    out: list[str] = []
+    layers = data.get("layers")
+    for layer in layers if isinstance(layers, list) else []:
+        source = layer.get("source") if isinstance(layer, dict) else None
+        item_id = source.get("itemId") if isinstance(source, dict) else None
+        if isinstance(item_id, str) and item_id:
+            out.append(item_id)
+    return out
 
 
 # -----------------------------------------------------------

@@ -11,6 +11,21 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **What uses this.** Right-click a data layer, map, tile layer, basemap
+  or service and choose "What uses this..." to see the items that use it.
+  For a map it also names the data collections that follow it. A lookup
+  that fails says so; it never reads as "nothing uses it".
+- **Share with groups when publishing.** The publish layer dialog and
+  the publish map dialog list the groups you belong to. Tick any to share
+  the new item with them as it is created. If the portal refuses a group,
+  the message says which, and "Sharing..." on the item can try again.
+  Publishing a map to groups first checks whether each group can open the
+  map's layers. If not, it names the layers and asks before sharing them
+  (the default is to leave them as they are, with a warning). A map made
+  Your organization or Public says which layers would not open for
+  everyone. The wording matches the ArcGIS Pro add-in.
+- **Choose who can see a published map.** The publish map dialog now asks
+  for Private, Your organization or Public (it was always Private).
 - **Browse by group.** Each connection in the Browser panel has a Groups
   folder. It lists the groups you can see, and each group lists the layers,
   maps and basemaps shared with it, in the same type folders as the other
