@@ -382,6 +382,41 @@ def restore_page_url(portal_url: str, item_id: str, layer_id: str) -> str:
     return f"{base}/items/{quote(item_id, safe='')}/restore?layer={quote(layer_id, safe='')}"
 
 
+def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object:
+    """The "What uses this..." context-menu action."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("What uses this...", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtWidgets import QMessageBox  # type: ignore[import-not-found]
+        from qgis.utils import iface  # type: ignore[import-not-found]
+
+        from ..tasks import format_error, run_in_task
+        from ..usage import fetch_usage, usage_text
+
+        profile = ConnectionStore().get(profile_name)
+        window = iface.mainWindow() if iface else None
+        if profile is None or not profile.authcfg_id:
+            QMessageBox.information(window, "GratisGIS", "Sign in to your GratisGIS portal first.")
+            return
+
+        def look(_handle: object) -> str:
+            usage = fetch_usage(get_client(profile), item.id, item.type, format_error)
+            return usage_text(item.title, usage)
+
+        def done(text: str) -> None:
+            QMessageBox.information(window, f"What uses {item.title}", text)
+
+        def failed(exc: BaseException) -> None:
+            QMessageBox.warning(window, "GratisGIS", f"Could not look this up: {format_error(exc)}")
+
+        run_in_task("GratisGIS: what uses this", look, done, failed, cancelable=False)
+
+    action.triggered.connect(launch)
+    return action
+
+
 def restore_action(
     profile_name: str,
     item: ItemSummary,
@@ -929,6 +964,7 @@ class DataLayerItem(QgsDataCollectionItem):
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
             sharing_action(self._profile.name, self._item, parent),
+            usage_action(self._profile.name, self._item, parent),
             restore_action(self._profile.name, self._item, None, parent),
         ]
 
@@ -1319,7 +1355,10 @@ class TileLayerItem(QgsLayerItem):
         return self._item
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
-        return [sharing_action(self._profile_name, self._item, parent)]
+        return [
+            sharing_action(self._profile_name, self._item, parent),
+            usage_action(self._profile_name, self._item, parent),
+        ]
 
     def mimeUris(self) -> list[QgsMimeDataUtils.Uri]:
         u = QgsMimeDataUtils.Uri()
@@ -1432,7 +1471,10 @@ class BasemapItem(QgsLayerItem):
         return self._item
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
-        return [sharing_action(self._profile_name, self._item, parent)]
+        return [
+            sharing_action(self._profile_name, self._item, parent),
+            usage_action(self._profile_name, self._item, parent),
+        ]
 
     def mimeUris(self) -> list[QgsMimeDataUtils.Uri]:
         u = QgsMimeDataUtils.Uri()
@@ -1491,7 +1533,10 @@ class ServiceItem(QgsDataCollectionItem):
         return self._item
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
-        return [sharing_action(self._profile.name, self._item, parent)]
+        return [
+            sharing_action(self._profile.name, self._item, parent),
+            usage_action(self._profile.name, self._item, parent),
+        ]
 
     def createChildren(self) -> list[QgsDataItem]:
         full = get_item(self._profile, self._item.id) or {}
@@ -1674,7 +1719,10 @@ class GenericItem(QgsDataItem):
         self.setState(_POPULATED_STATE)
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
-        return [sharing_action(self._profile_name, self._item, parent)]
+        return [
+            sharing_action(self._profile_name, self._item, parent),
+            usage_action(self._profile_name, self._item, parent),
+        ]
 
 
 class MapItem(QgsDataItem):
@@ -1730,7 +1778,11 @@ class MapItem(QgsDataItem):
 
         action = QAction("Open map in QGIS", parent)
         action.triggered.connect(lambda _checked=False: self._launch())
-        return [action, sharing_action(self._profile_name, self._item, parent)]
+        return [
+            action,
+            sharing_action(self._profile_name, self._item, parent),
+            usage_action(self._profile_name, self._item, parent),
+        ]
 
 
 class _MessageItem(QgsDataItem):

@@ -11,6 +11,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **What uses this.** Right-click a data layer, map, tile layer, basemap
+  or service and choose "What uses this..." to see the items that use it.
+  For a map it also names the data collections that follow it. A lookup
+  that fails says so; it never reads as "nothing uses it".
 - **Browse by group.** Each connection in the Browser panel has a Groups
   folder. It lists the groups you can see, and each group lists the layers,
   maps and basemaps shared with it, in the same type folders as the other
