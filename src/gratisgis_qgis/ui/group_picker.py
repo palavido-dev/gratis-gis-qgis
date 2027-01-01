@@ -60,8 +60,14 @@ def load_groups(profile: Any, on_groups: Any) -> None:
     """Fetch the caller's groups off the GUI thread; quiet on failure."""
 
     def fetch(_handle: Any) -> list[tuple[str, str]]:
+        if not profile.user_id:
+            return []
+        client = get_client(profile)
+        # GET /groups also lists org and public groups the person is not
+        # in; only their own are offered as places to share to.
+        mine = client.groups.my_group_ids(profile.user_id)
         return sorted(
-            ((g.id, g.name) for g in get_client(profile).groups.list()),
+            ((g.id, g.name) for g in client.groups.list() if g.id in mine),
             key=lambda p: p[1].lower(),
         )
 

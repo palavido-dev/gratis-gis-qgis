@@ -150,18 +150,35 @@ class TestGroupPicker:
     def test_load_groups_sorts_by_name(
         self, picker: ModuleType, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        groups = [SimpleNamespace(id="2", name="b"), SimpleNamespace(id="1", name="A")]
-        monkeypatch.setattr(
-            picker, "get_client", lambda _p: SimpleNamespace(groups=SimpleNamespace(list=lambda: groups))
+        groups = [
+            SimpleNamespace(id="2", name="b"),
+            SimpleNamespace(id="1", name="A"),
+            SimpleNamespace(id="9", name="not mine"),
+        ]
+        client = SimpleNamespace(
+            groups=SimpleNamespace(list=lambda: groups, my_group_ids=lambda _u: {"1", "2"})
         )
+        monkeypatch.setattr(picker, "get_client", lambda _p: client)
         captured: dict[str, Any] = {}
 
         def fake_run(_d: str, fn: Any, ok: Any, _err: Any, **_kw: Any) -> None:
             ok(fn(InlineTaskHandle()))
 
         monkeypatch.setattr(picker, "run_in_task", fake_run)
-        picker.load_groups(object(), lambda g: captured.setdefault("g", g))
+        picker.load_groups(SimpleNamespace(user_id="u1"), lambda g: captured.setdefault("g", g))
         assert captured["g"] == [("1", "A"), ("2", "b")]
+
+    def test_no_user_id_offers_no_groups(
+        self, picker: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[Any] = []
+
+        def fake_run(_d: str, fn: Any, ok: Any, _err: Any, **_kw: Any) -> None:
+            ok(fn(InlineTaskHandle()))
+
+        monkeypatch.setattr(picker, "run_in_task", fake_run)
+        picker.load_groups(SimpleNamespace(user_id=""), seen.append)
+        assert seen == [[]]
 
     def test_load_groups_failure_gives_no_groups(
         self, picker: ModuleType, monkeypatch: pytest.MonkeyPatch
