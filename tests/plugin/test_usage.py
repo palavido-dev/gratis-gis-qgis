@@ -37,8 +37,8 @@ class TestFetchUsage:
         assert u.collections == ["Pumps", "Hydrants"] and u.collection_count == 2
 
     def test_each_lookup_fails_on_its_own(self) -> None:
-        u = fetch_usage(_client(RuntimeError("down"), RuntimeError("403")), "m", "map", _err)
-        assert u.dependents_error == "down" and u.collections_error == "403"
+        u = fetch_usage(_client(RuntimeError("down"), RuntimeError("503")), "m", "map", _err)
+        assert u.dependents_error == "down" and u.collections_error == "503"
 
 
 class TestUsageText:
@@ -65,3 +65,18 @@ class TestUsageText:
         assert "No data collection you can see follows this map." in none
         bad = usage_text("M", Usage(is_map=True, collections_error="403"))
         assert "Data collections that use this map could not be checked: 403." in bad
+
+
+class TestReviewFixes:
+    def test_a_viewer_who_may_not_ask_about_collections_sees_no_failure(self) -> None:
+        u = fetch_usage(_client([], RuntimeError("HTTP 403: Forbidden")), "m", "map", _err)
+        assert u.collections_hidden and u.collections_error is None
+        assert "could not be checked" not in usage_text("M", u)
+
+    def test_no_double_full_stop(self) -> None:
+        text = usage_text("M", Usage(dependents_error="Offline.", is_map=True, collections_error="403."))
+        assert ".." not in text
+
+    def test_unlisted_types_read_plainly(self) -> None:
+        text = usage_text("M", Usage(dependents=[{"type": "derived_layer", "title": "x"}]))
+        assert "Derived layer: x" in text
