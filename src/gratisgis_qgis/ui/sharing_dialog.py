@@ -181,6 +181,18 @@ class _FindBox(QLineEdit):
     on_down: Any = None
 
 
+class _MatchList(QListWidget):
+    """Match list where Enter adds the highlighted group."""
+
+    on_enter: Any = None
+
+    def keyPressEvent(self, event: Any) -> None:  # Qt override
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.on_enter is not None:
+            self.on_enter(self.currentRow())
+            return
+        super().keyPressEvent(event)
+
+
 def _plain(text: str = "", style: str = "") -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
@@ -230,7 +242,7 @@ class SharingDialog(QDialog):
 
         self._rows = QVBoxLayout()
         self._find = _FindBox()
-        self._matches = QListWidget()
+        self._matches = _MatchList()
         self._more = _plain("", _MUTED)
         self._other = _plain("", _MUTED)
         if self._has_groups:
@@ -242,8 +254,10 @@ class SharingDialog(QDialog):
             self._find.textChanged.connect(lambda _t: self._show_matches())
             self._find.returnPressed.connect(self._add_first_match)
             self._find.on_down = self._matches.setFocus
-            self._matches.itemActivated.connect(lambda item: self._add_match(self._matches.row(item)))
+            # One signal for the mouse, one for Enter: a click that also
+            # "activates" must not add twice.
             self._matches.itemClicked.connect(lambda item: self._add_match(self._matches.row(item)))
+            self._matches.on_enter = self._add_match
             body.addWidget(self._find)
             body.addWidget(self._matches)
             body.addWidget(self._more)
@@ -261,6 +275,12 @@ class SharingDialog(QDialog):
         )
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
+        # Enter in the search box or the match list adds a group; it must
+        # never press Save.
+        for kind in (QDialogButtonBox.StandardButton.Save, QDialogButtonBox.StandardButton.Close):
+            button = buttons.button(kind)
+            button.setAutoDefault(False)
+            button.setDefault(False)
 
         # The buttons sit outside the scrolling part so they never scroll away.
         root = QVBoxLayout(self)

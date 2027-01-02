@@ -340,7 +340,13 @@ def sharing_action(
         # itself never talks to the network except on Save.
         def fetch(_handle: object) -> tuple[list, dict[str, str]]:
             client = get_client(profile)
-            return (client.groups.list(), client.items.group_shares(item.id))
+            groups = client.groups.list()
+            if profile.user_id:
+                # GET /groups also lists org and public groups the person is
+                # not in; only their own are offered, as in Publish map.
+                mine = client.groups.my_group_ids(profile.user_id)
+                groups = [g for g in groups if g.id in mine]
+            return (groups, client.items.group_shares(item.id))
 
         def done(result: tuple[list, dict[str, str]]) -> None:
             groups, shared = result

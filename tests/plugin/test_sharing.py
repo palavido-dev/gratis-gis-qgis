@@ -31,7 +31,7 @@ def sharing_mod(monkeypatch: pytest.MonkeyPatch) -> Any:
             },
             "qgis.PyQt.QtCore": {
                 "QSettings": type("QSettings", (), {}),
-                "Qt": type("Qt", (), {}),
+                "Qt": SimpleNamespace(Key=SimpleNamespace(Key_Return=1, Key_Enter=2)),
             },
         },
     )
@@ -281,6 +281,17 @@ class TestCloseWithUnsavedChanges:
 
     def test_changes_can_be_thrown_away(self, sharing_mod: Any, monkeypatch: Any) -> None:
         assert self._dialog(sharing_mod, monkeypatch, True, True) == ["closed"]
+
+
+class TestEnterAddsAndDoesNotSave:
+    def test_enter_in_the_match_list_adds_the_highlighted_group(self, sharing_mod: Any) -> None:
+        got: list[int] = []
+        lst = sharing_mod._MatchList.__new__(sharing_mod._MatchList)
+        lst.on_enter = got.append
+        lst.currentRow = lambda: 3  # type: ignore[method-assign]
+        for key in (1, 2):
+            lst.keyPressEvent(SimpleNamespace(key=lambda k=key: k))
+        assert got == [3, 3]
 
 
 class TestGroupShareModel:
