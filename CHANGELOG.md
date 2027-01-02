@@ -90,6 +90,11 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **Publish map is tidier.** The window is called Publish map. "Update existing
+  map..." now sits with Publish and Cancel instead of as a full-width bar,
+  "Add all to portal" sits beside the list it acts on, the list headings are
+  short, and the summary is one line ("3 layers will be in the map. 2 are not
+  on the portal.") instead of a line of coordinates.
 - The question before opening a map's closed layers to a group is short now:
   "Share 2 layers with Randolph?", one line naming the layers, the rest behind
   Details, and buttons named for what they do: Share layers and Don't share.

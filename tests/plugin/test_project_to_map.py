@@ -20,6 +20,7 @@ from gratisgis_qgis.publish.project_to_map import (
     PortalServiceRef,
     ProjectSnapshot,
     SkippedLayer,
+    publish_summary,
     translate,
 )
 
@@ -541,3 +542,13 @@ def test_a_scale_range_with_no_usable_latitude_is_no_limit() -> None:
     )
     snap = ProjectSnapshot(title="t", layers=[lyr], viewport=CanvasViewport(0.0, 1e6, 3.0))
     assert translate(snap).data["layers"][0]["scale"]["maxZoom"] is None
+
+
+class TestPublishSummary:
+    def test_one_short_line(self) -> None:
+        assert publish_summary(3) == "3 layers will be in the map."
+        assert publish_summary(1, basemap=True) == "1 layer will be in the map (plus a basemap)."
+        assert publish_summary(2, unticked=1, not_on_portal=2) == (
+            "2 layers will be in the map. 1 left out by you. 2 are not on the portal."
+        )
+        assert publish_summary(0, not_on_portal=1).endswith("1 is not on the portal.")
