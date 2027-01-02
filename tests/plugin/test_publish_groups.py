@@ -13,12 +13,13 @@ import pytest
 
 from gratisgis_client.errors import PortalError
 from gratisgis_qgis.publish.group_share import (
-    already_on_portal_question,
+    ShareQuestion,
     cannot_open_for_access_text,
     cannot_open_sentence,
     cannot_open_text,
     check_failed_text,
     closed_layers_for_groups,
+    closed_layers_question,
     layers_closed_to_everyone,
     left_as_they_were_text,
     share_closed_layers,
@@ -422,14 +423,21 @@ class TestMapOpenedToEveryone:
 
 class TestPro2516Wording:
     def test_question_singular_and_plural(self) -> None:
-        one = already_on_portal_question("Crew", ["Roads"])
-        assert one == (
-            "People in Crew cannot open this layer that is already on the portal: Roads.\n\n"
-            "Share it with Crew? If you say No, it stays as it is and the group sees the map without it."
+        one = closed_layers_question("Crew", ["Roads"])
+        assert isinstance(one, ShareQuestion)
+        assert one.heading == "Share this layer with Crew?"
+        assert one.line == "People in Crew can't open it yet: Roads."
+        assert one.details == (
+            "If you don't share, it stays as it is and the group sees the map without it."
         )
-        many = already_on_portal_question("Crew", ["a", "b", "c", "d", "e", "f"])
-        assert "these layers that are already on the portal: a, b, c, d, e and 1 more." in many
-        assert "they stay as they are" in many
+        assert (one.share_label, one.skip_label) == ("Share layer", "Don't share")
+        many = closed_layers_question("Randolph", ["Parks", "Wells"])
+        assert many.heading == "Share 2 layers with Randolph?"
+        assert many.line == "People in Randolph can't open them yet: Parks, Wells."
+        assert many.share_label == "Share layers"
+        six = closed_layers_question("Crew", ["a", "b", "c", "d", "e", "f"])
+        assert "a, b, c, d, e and 1 more." in six.line
+        assert "they stay as they are" in six.details
 
     def test_no_and_failed_check_lines(self) -> None:
         assert left_as_they_were_text("Crew", ["Roads"]).startswith(
@@ -455,3 +463,82 @@ def test_layers_the_person_cannot_see_read_as_not_done_not_as_chosen() -> None:
     text = cannot_open_text([("g1", ["a layer you cannot open yourself"])], {"g1": "Crew"})
     assert text.startswith("Not done: People in Crew cannot open this layer the map uses")
     assert "as you chose" not in text
+
+
+class TestAskShareLayers:
+    """The Share layers question: plain text, and Don't share is the default."""
+
+    def _run(self, monkeypatch: pytest.MonkeyPatch, click: str) -> tuple[bool, dict[str, Any]]:
+        seen: dict[str, Any] = {}
+
+        class _Msg:
+            class Icon:
+                NoIcon = 0
+
+            class ButtonRole:
+                AcceptRole = 0
+                RejectRole = 1
+
+            def __init__(self, _parent: Any) -> None:
+                self.buttons: dict[str, Any] = {}
+
+            def setWindowTitle(self, t: str) -> None:  # Qt API name
+                seen["title"] = t
+
+            def setIcon(self, _i: Any) -> None:  # Qt API name
+                pass
+
+            def setTextFormat(self, f: Any) -> None:  # Qt API name
+                seen["format"] = f
+
+            def setText(self, t: str) -> None:  # Qt API name
+                seen["text"] = t
+
+            def setInformativeText(self, t: str) -> None:  # Qt API name
+                seen["line"] = t
+
+            def setDetailedText(self, t: str) -> None:  # Qt API name
+                seen["details"] = t
+
+            def addButton(self, label: str, _role: Any) -> Any:  # Qt API name
+                self.buttons[label] = object()
+                return self.buttons[label]
+
+            def setDefaultButton(self, b: Any) -> None:  # Qt API name
+                seen["default"] = b
+
+            def setEscapeButton(self, b: Any) -> None:  # Qt API name
+                seen["escape"] = b
+
+            def exec(self) -> None:
+                seen["shown"] = True
+
+            def clickedButton(self) -> Any:  # Qt API name
+                seen["skip"] = self.buttons["Don't share"]
+                return self.buttons[click]
+
+        widgets: dict[str, object] = {
+            n: type(n, (), {})
+            for n in ("QCheckBox", "QLabel", "QLineEdit", "QScrollArea", "QVBoxLayout", "QWidget")
+        }
+        widgets["QMessageBox"] = _Msg
+        install_qgis_stub(
+            monkeypatch,
+            {
+                "qgis.PyQt.QtWidgets": widgets,
+                "qgis.PyQt.QtCore": {"Qt": SimpleNamespace(TextFormat=SimpleNamespace(PlainText=2))},
+            },
+        )
+        import gratisgis_qgis.ui.group_picker as m
+
+        return m.ask_share_layers(None, "Randolph", ["Parks", "Wells"]), seen
+
+    def test_share_layers_says_yes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer, seen = self._run(monkeypatch, "Share layers")
+        assert answer is True
+        assert seen["text"] == "Share 2 layers with Randolph?" and seen["format"] == 2
+        assert seen["default"] is seen["skip"] and seen["escape"] is seen["skip"]
+
+    def test_dont_share_says_no(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer, _seen = self._run(monkeypatch, "Don't share")
+        assert answer is False

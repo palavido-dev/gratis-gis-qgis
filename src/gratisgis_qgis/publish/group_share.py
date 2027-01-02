@@ -8,6 +8,7 @@ returned, not raised, and the dialogs say which groups did not take.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from gratisgis_client.errors import PortalError
@@ -98,17 +99,36 @@ def share_closed_layers(
     return list(refused.items())
 
 
-def already_on_portal_question(group: str, titles: list[str]) -> str:
-    """The yes/no box for layers already on the portal (Pro's words)."""
+@dataclass(frozen=True)
+class ShareQuestion:
+    """The question before opening a map's closed layers to a group."""
+
+    heading: str
+    line: str
+    details: str
+    share_label: str
+    skip_label: str = "Don't share"
+
+
+def closed_layers_question(group: str, titles: list[str]) -> ShareQuestion:
+    """Pro's words: a heading, one line, the rest behind Details."""
     shown = ", ".join(titles[:5]) + (f" and {len(titles) - 5} more" if len(titles) > 5 else "")
     if len(titles) == 1:
-        return (
-            f"People in {group} cannot open this layer that is already on the portal: {shown}.\n\n"
-            f"Share it with {group}? If you say No, it stays as it is and the group sees the map without it."
+        return ShareQuestion(
+            heading=f"Share this layer with {group}?",
+            line=f"People in {group} can't open it yet: {shown}.",
+            details=(
+                "If you don't share, it stays as it is and the group sees the map without it."
+            ),
+            share_label="Share layer",
         )
-    return (
-        f"People in {group} cannot open these layers that are already on the portal: {shown}.\n\n"
-        f"Share them with {group}? If you say No, they stay as they are and the group sees the map without them."
+    return ShareQuestion(
+        heading=f"Share {len(titles)} layers with {group}?",
+        line=f"People in {group} can't open them yet: {shown}.",
+        details=(
+            "If you don't share, they stay as they are and the group sees the map without them."
+        ),
+        share_label="Share layers",
     )
 
 
