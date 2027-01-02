@@ -552,3 +552,15 @@ class TestPublishSummary:
             "2 layers will be in the map. 1 left out by you. 2 are not on the portal."
         )
         assert publish_summary(0, not_on_portal=1).endswith("1 is not on the portal.")
+
+
+class TestLayersNeedingALook:
+    def test_counts_only_included_layers_flagged_by_the_snapshot(self) -> None:
+        from dataclasses import replace
+
+        a = _oapif_layer("11111111-1111-1111-1111-111111111111", "A")
+        b = replace(_oapif_layer("22222222-2222-2222-2222-222222222222", "B"),
+                    look_unconverted=True)
+        result = translate(_snapshot(a, b))
+        assert result.needs_look == 1
+        assert translate(_snapshot(a)).needs_look == 0
