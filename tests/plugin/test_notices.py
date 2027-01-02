@@ -35,3 +35,13 @@ def test_a_notice_goes_to_the_message_bar_and_never_fails_without_one() -> None:
     show_notice(SimpleNamespace(messageBar=lambda: bar), "Published", "x")
     assert seen == [("Published", "x")]
     show_notice(None, "a", "b")
+
+
+def test_publish_report_lines() -> None:
+    from gratisgis_qgis.notices import looks_line, report_text
+
+    assert looks_line(0, 3) == "All 3 layers came across as they are."
+    assert looks_line(0, 1) == "All 1 layer came across as they are."
+    assert looks_line(1, 3) == "Symbols, labels and pop-ups: 1 of 3 layers needs a look."
+    assert looks_line(2, 3) == "Symbols, labels and pop-ups: 2 of 3 layers need a look."
+    assert report_text("H", ["a", "", "b"]) == "H\n\na\n\nb\n"

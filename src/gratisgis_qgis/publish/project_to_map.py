@@ -121,6 +121,10 @@ class CanvasLayer:
 
     label_max_scale: float = 0.0
 
+    look_unconverted: bool = False
+    """True when QGIS symbols or labels on this layer had no portal
+    equivalent, so it published with the portal's defaults there."""
+
 
 @dataclass(frozen=True)
 class CanvasViewport:
@@ -169,6 +173,10 @@ class MapTranslation:
     being stored on the portal. An entry is "" for a layer QGIS gave
     no id, which only happens in tests.
     """
+
+    needs_look: int = 0
+    """How many included layers had symbols or labels that QGIS could
+    not hand over, for the Publish report."""
 
 
 @dataclass(frozen=True)
@@ -286,6 +294,7 @@ def translate(
     # entry, so the dialog can offer a checkbox that removes it.
     included_ids: list[str] = []
     skipped: list[SkippedLayer] = []
+    needs_look = 0
     basemap_item_id = ""
     # The snapshot is in Layers panel order, top of the panel first.
     # The portal's MapData.layers puts index 0 on top as well, so the
@@ -304,6 +313,7 @@ def translate(
             continue
         if isinstance(resolved, _ResolvedDataLayer):
             included_ids.append(lyr.qgis_layer_id or "")
+            needs_look += int(lyr.look_unconverted)
             map_layers.append(
                 _emit_layer(
                     lyr,
@@ -347,6 +357,7 @@ def translate(
             if ref.bbox_wgs84 is not None:
                 tile_source["bboxWgs84"] = list(ref.bbox_wgs84)
             included_ids.append(lyr.qgis_layer_id or "")
+            needs_look += int(lyr.look_unconverted)
             map_layers.append(
                 _emit_layer(
                     lyr,
@@ -366,6 +377,7 @@ def translate(
             if resolved.source_item_id:
                 source["sourceItemId"] = resolved.source_item_id
             included_ids.append(lyr.qgis_layer_id or "")
+            needs_look += int(lyr.look_unconverted)
             map_layers.append(
                 _emit_layer(
                     lyr,
@@ -394,7 +406,8 @@ def translate(
         "layers": map_layers,
     }
     return MapTranslation(
-        data=data, skipped=skipped, included_layer_ids=included_ids
+        data=data, skipped=skipped, included_layer_ids=included_ids,
+        needs_look=needs_look,
     )
 
 

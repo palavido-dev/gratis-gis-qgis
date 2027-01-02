@@ -11,6 +11,11 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **The Publish report says how the looks came across.** When a map is
+  published and some layer's symbols or labels had no portal equivalent, the
+  report window adds "Symbols, labels and pop-ups: 1 of 3 layers needs a
+  look." and a Save report button that writes the report to a text file.
+  When nothing needs a look the quiet "Published" notice is unchanged.
 - **Opening a portal map keeps its filters, zoom limits and colors.** A
   layer's filter becomes a QGIS expression that limits what draws (the
   portal map is never changed), zoom limits become scale limits, and
