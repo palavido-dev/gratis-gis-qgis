@@ -11,6 +11,11 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **The Publish report says how the looks came across.** When a map is
+  published and some layer's symbols or labels had no portal equivalent, the
+  report window adds "Symbols, labels and pop-ups: 1 of 3 layers needs a
+  look." and a Save report button that writes the report to a text file.
+  When nothing needs a look the quiet "Published" notice is unchanged.
 - **Update map shows what it will do before anything is written.** Pick a
   map and the window reads it and says "Adds 2 layers: Hydrants, Valves",
   "3 layers stay as they are" and "Styling on the portal won't change.";

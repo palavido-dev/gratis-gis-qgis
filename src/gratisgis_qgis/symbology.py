@@ -584,3 +584,27 @@ def capture_scale_ranges(layer: Any) -> tuple[float, float, float, float]:
             label_range = (float(settings.minimumScale), float(settings.maximumScale))
     return (*layer_range, *label_range)
 
+
+
+def look_needs_a_look(
+    layer: Any,
+    style: Mapping[str, Any] | None,
+    renderer: Mapping[str, Any] | None,
+    labels: Mapping[str, Any] | None,
+) -> bool:
+    """True when a vector layer's symbols or labels did not carry over.
+
+    Rasters have neither, so they never need a look. A vector layer does
+    when its renderer had no portal equivalent (rule-based, heatmap) or
+    it draws labels the portal cannot, so it published with defaults.
+    """
+    try:
+        from qgis.core import QgsVectorLayer  # type: ignore[import-not-found]
+
+        if not isinstance(layer, QgsVectorLayer):
+            return False
+        if style is None and renderer is None:
+            return True
+        return bool(layer.labelsEnabled()) and labels is None
+    except Exception:
+        return False

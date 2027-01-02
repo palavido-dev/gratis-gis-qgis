@@ -24,6 +24,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -40,7 +41,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
 from gratisgis_client.models.item import ItemSummary
 
 from ..log import get_logger
-from ..notices import published_text, published_title, show_notice
+from ..notices import looks_line, published_text, published_title, report_text, show_notice
 from ..offline.clone import read_clone_source
 from ..portal import get_client
 from ..publish.group_share import (
@@ -674,7 +675,10 @@ class PublishProjectDialog(QDialog):
         # Re-translated at the moment of publishing, so what ships is
         # what the ticks say now rather than what the list said when it
         # was last drawn.
-        data = dict(self._publish_translation().data)
+        translation = self._publish_translation()
+        data = dict(translation.data)
+        looks_needing = translation.needs_look
+        looks_total = len(translation.data.get("layers", []))
 
         self._set_busy(True)
         access = self._map_access_combo.currentData() or "private"
@@ -712,6 +716,7 @@ class PublishProjectDialog(QDialog):
                 layer_item_ids,
                 check_note,
                 cannot_see,
+                (looks_needing, looks_total),
             )
 
         if not (group_ids and layer_item_ids):
@@ -740,6 +745,19 @@ class PublishProjectDialog(QDialog):
             cancelable=False,
         )
 
+    def _save_report(self, text: str) -> None:
+        """Save the Publish report as a text file the person picks."""
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Save report", "publish-report.txt", "Text (*.txt)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as exc:
+            QMessageBox.warning(self, "Save report", f"Could not save the report: {exc}")
+
     def _create_map(
         self,
         profile: ConnectionProfile,
@@ -753,6 +771,7 @@ class PublishProjectDialog(QDialog):
         layer_item_ids: list[str],
         check_note: str = "",
         cannot_see: list[tuple[str, list[str]]] | None = None,
+        looks: tuple[int, int] = (0, 0),
     ) -> None:
         share_failed: list[str] = []
         not_done: list[tuple[str, list[str]]] = []
@@ -802,13 +821,19 @@ class PublishProjectDialog(QDialog):
                 )
                 if t
             )
-            if note:
+            if note or looks[0]:
                 box = QMessageBox(self)
                 box.setWindowTitle("Publish report")
                 box.setTextFormat(Qt.TextFormat.PlainText)
                 box.setText(published_text(item.title))
-                box.setInformativeText(note)
+                lines = [looks_line(*looks), note]
+                body = "\n\n".join(line for line in lines if line)
+                box.setInformativeText(body)
+                save = box.addButton("Save report", QMessageBox.ButtonRole.ActionRole)
+                box.addButton(QMessageBox.StandardButton.Ok)
                 box.exec()
+                if box.clickedButton() is save:
+                    self._save_report(report_text(published_text(item.title), lines))
             else:
                 show_notice(self._iface, published_title(), published_text(item.title))
             self.accept()
@@ -1069,6 +1094,8 @@ def _build_snapshot(iface: QgisInterface, title: str) -> ProjectSnapshot:
             scales = capture_scale_ranges(ml)
         except Exception:
             _log.debug("label and scale capture failed for %s", ml.name(), exc_info=True)
+        from ..symbology import look_needs_a_look
+
         layers.append(
             CanvasLayer(
                 name=ml.name(),
@@ -1086,6 +1113,7 @@ def _build_snapshot(iface: QgisInterface, title: str) -> ProjectSnapshot:
                 max_scale=scales[1],
                 label_min_scale=scales[2],
                 label_max_scale=scales[3],
+                look_unconverted=look_needs_a_look(ml, style, renderer, labels),
             )
         )
 

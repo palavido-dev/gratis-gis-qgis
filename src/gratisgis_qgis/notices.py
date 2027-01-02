@@ -42,3 +42,16 @@ def show_notice(iface: Any, title: str, text: str) -> None:
     """A success notice in the message bar (nothing when there is no QGIS window)."""
     if iface is not None:
         iface.messageBar().pushSuccess(title, text)
+
+
+def looks_line(needing: int, total: int) -> str:
+    """The Publish report's line about symbols, labels and pop-ups."""
+    if needing == 0:
+        return f"All {_layers(total)} came across as they are."
+    need = "needs" if needing == 1 else "need"
+    return f"Symbols, labels and pop-ups: {needing} of {_layers(total)} {need} a look."
+
+
+def report_text(heading: str, lines: list[str]) -> str:
+    """Plain text of a Publish report, for Save report."""
+    return "\n\n".join([heading, *[line for line in lines if line]]) + "\n"
