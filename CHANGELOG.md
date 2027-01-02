@@ -11,6 +11,13 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Update map shows what it will do before anything is written.** Pick a
+  map and the window reads it and says "Adds 2 layers: Hydrants, Valves",
+  "3 layers stay as they are" and "Styling on the portal won't change.";
+  the button is off when there is nothing new. One highlighted line appears
+  when data collections follow the map and layers are being added. The
+  separate yes or no question is gone. Maps also get "Update from QGIS
+  project..." in their right-click menu in the Browser.
 - **Update a map that is already on the portal.** In Publish map, choose
   "Update an existing map instead..." and pick one of your maps. Layers
   already on it keep their styling, pop-ups, labels and field marks; layers

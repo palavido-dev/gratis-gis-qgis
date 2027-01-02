@@ -169,6 +169,10 @@ class TestEveryLeafOffersSharing:
             assert "Sharing..." in recorded, (
                 f"{type(leaf).__name__} offers no sharing action"
             )
+            # Only maps can be updated from the project.
+            assert ("Update from QGIS project..." in recorded) == isinstance(
+                leaf, items_mod.MapItem
+            )
 
 
 class TestGroupShareDiff:
