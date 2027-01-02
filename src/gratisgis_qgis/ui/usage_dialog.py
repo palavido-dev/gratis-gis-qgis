@@ -42,8 +42,9 @@ _WARNING = (
 def _label(text: str, style: str = "", rich: bool = False) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
+    # Titles are written by other people: plain text unless it is our own link.
+    label.setTextFormat(Qt.TextFormat.RichText if rich else Qt.TextFormat.PlainText)
     if rich:
-        label.setTextFormat(Qt.TextFormat.RichText)
         label.setOpenExternalLinks(True)
     if style:
         label.setStyleSheet(style)

@@ -31,9 +31,14 @@ class _Any:
 
 class _Label(_Any):
     shown: ClassVar[list[str]] = []
+    formats: ClassVar[dict[str, int]] = {}
 
     def __init__(self, text: str = "") -> None:
         _Label.shown.append(text)
+        self._text = text
+
+    def setTextFormat(self, fmt: int) -> None:  # Qt API name
+        _Label.formats[self._text] = fmt
 
 
 @pytest.fixture
@@ -46,15 +51,16 @@ def mod(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         monkeypatch,
         {
             "qgis.PyQt.QtWidgets": widgets,
-            "qgis.PyQt.QtCore": {"Qt": SimpleNamespace(TextFormat=SimpleNamespace(RichText=1))},
+            "qgis.PyQt.QtCore": {"Qt": SimpleNamespace(TextFormat=SimpleNamespace(RichText=1, PlainText=2))},
         },
     )
     import gratisgis_qgis.ui.usage_dialog as m
 
     for name, value in widgets.items():
         monkeypatch.setattr(m, name, value)
-    monkeypatch.setattr(m, "Qt", SimpleNamespace(TextFormat=SimpleNamespace(RichText=1)))
+    monkeypatch.setattr(m, "Qt", SimpleNamespace(TextFormat=SimpleNamespace(RichText=1, PlainText=2)))
     _Label.shown = []
+    _Label.formats = {}
     return m
 
 
@@ -84,3 +90,12 @@ class TestUsageDialog:
         text = "\n".join(_Label.shown)
         assert "Nothing uses this yet" in text and "Layer" in text
         assert "Open in portal" not in text and "follows" not in text
+
+    def test_titles_are_shown_as_typed_never_as_markup(self, mod: ModuleType) -> None:
+        nasty = "<b>Pumps</b><img src=x>"
+        usage = Usage(dependents=[{"id": "m", "type": "map", "title": nasty, "access": "org"}])
+        mod.UsageDialog(None, nasty, "map", usage, "https://p.example")
+        assert _Label.formats[nasty] == 2
+        link = next(t for t in _Label.formats if "Open in portal" in t)
+        assert _Label.formats[link] == 1
+        assert _Label.formats["Shared with Your organization"] == 2
