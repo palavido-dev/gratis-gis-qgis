@@ -39,10 +39,10 @@ from .browser.uris import (
 )
 from .log import get_logger
 from .open_look import (
+    effective_zoom_limits,
     filter_expression,
     gap_line,
     not_converted,
-    zoom_limits,
 )
 from .publish.project_to_map import (
     MAX_ZOOM,
@@ -157,6 +157,7 @@ def plan_map_open(
         view = (lon, lat, scale_for_zoom(float(zoom), lat))
 
     latitude = view[1] if view is not None else 0.0
+    by_id = {str(e.get("id") or ""): e for e in layers_in if isinstance(e, dict)}
 
     planned: list[PlannedLayer] = []
     skipped: list[SkippedMapLayer] = []
@@ -182,7 +183,7 @@ def plan_map_open(
             skipped.append(outcome)
         elif outcome is not None:
             expression, filter_ok = filter_expression(entry.get("filter"))
-            min_zoom, max_zoom = zoom_limits(entry.get("scale"))
+            min_zoom, max_zoom = effective_zoom_limits(entry, by_id)
             planned.append(
                 PlannedLayer(
                     title=outcome.title,

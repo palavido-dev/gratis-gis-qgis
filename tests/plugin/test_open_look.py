@@ -37,7 +37,7 @@ class TestFilterExpression:
         assert filter_expression(both) == ("(\"zone\" = 'R1') AND (\"acres\" >= 2.5)", True)
         either = _filter("any", ("zone", "!=", "R1"), ("owner", "is-null", ""))
         assert filter_expression(either) == (
-            "(\"zone\" <> 'R1') OR (\"owner\" IS NULL)",
+            "((\"zone\" IS NULL OR \"zone\" <> 'R1')) OR (\"owner\" IS NULL)",
             True,
         )
 
@@ -45,15 +45,29 @@ class TestFilterExpression:
         text, ok = filter_expression(_filter("all", ("name", "contains", "O'Neil")))
         assert ok
         assert text == "(strpos(lower(\"name\"), lower('O''Neil')) > 0)"
-        loose, _ = filter_expression(_filter("all", ("name", "equals-loose", "Abc")))
-        assert "lower(\"name\") = lower('Abc')" in loose
         nope, _ = filter_expression(_filter("all", ("name", "not-contains", "x")))
-        assert "= 0" in nope
+        assert nope == "((\"name\" IS NULL OR strpos(lower(\"name\"), lower('x')) = 0))"
 
     def test_a_clause_qgis_cannot_express_leaves_it_unfiltered(self) -> None:
         picked = _filter("all", ("zone", "==", "R1"), ("_global_id", "in", "a,b"))
         assert filter_expression(picked) == ("", False)
         assert filter_expression(_filter("any", ("zone", "between", "1"))) == ("", False)
+        # Accent-blind matching has no QGIS expression.
+        assert filter_expression(_filter("all", ("n", "equals-loose", "Sao"))) == ("", False)
+
+    def test_a_clause_with_no_field_is_skipped_like_the_portal_does(self) -> None:
+        text, ok = filter_expression(_filter("all", ("", "==", "x"), ("zone", "==", "R1")))
+        assert (text, ok) == ("(\"zone\" = 'R1')", True)
+        assert filter_expression(_filter("all", ("", "==", "x"))) == ("", True)
+
+    def test_a_day_compares_days_only(self) -> None:
+        text, ok = filter_expression(_filter("all", ("built", ">", "2026-01-01")))
+        assert ok
+        assert "left(to_string(\"built\"), 10)" in text
+        assert text.endswith("> '2026-01-01')")
+        # Not a real day, so it stays the plain comparison.
+        plain, _ = filter_expression(_filter("all", ("n", ">", "2026-13-45")))
+        assert "left(" not in plain
 
 
 class TestZoomLimits:
@@ -61,6 +75,21 @@ class TestZoomLimits:
         assert zoom_limits({"minZoom": 10, "maxZoom": None}) == (10.0, None)
         assert zoom_limits({"minZoom": True}) == (None, None)
         assert zoom_limits(None) == (None, None)
+
+
+class TestGroupZoomLimits:
+    def test_the_tightest_group_limits_win(self) -> None:
+        from gratisgis_qgis.open_look import effective_zoom_limits
+
+        layers = {
+            "g1": {"id": "g1", "source": {"kind": "group"}, "groupId": "g0",
+                   "scale": {"minZoom": 6, "maxZoom": 18}},
+            "g0": {"id": "g0", "source": {"kind": "group"},
+                   "scale": {"minZoom": 8, "maxZoom": None}},
+        }
+        leaf = {"id": "a", "groupId": "g1", "scale": {"minZoom": 4, "maxZoom": 20}}
+        assert effective_zoom_limits(leaf, layers) == (8.0, 18.0)
+        assert effective_zoom_limits({"id": "b"}, layers) == (None, None)
 
 
 class TestNotConverted:
