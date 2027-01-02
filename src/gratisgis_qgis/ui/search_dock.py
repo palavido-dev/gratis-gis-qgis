@@ -409,7 +409,7 @@ class GratisGISSearchDock(QDockWidget):
         menu.addSeparator()
         menu.addAction(sharing_action(profile.name, summary, menu))
         menu.addAction(usage_action(profile.name, summary, menu))
-        if (summary.type or "") == "data_layer":
+        if _kind(summary.type) == "data_layer":
             menu.addAction(restore_action(profile.name, summary, None, menu))
         menu.addSeparator()
         properties = menu.addAction("Properties...")
@@ -428,7 +428,12 @@ class GratisGISSearchDock(QDockWidget):
 def result_main_label(item_type: str | None) -> str:
     """Name of the action a double-click does: a map opens as a whole
     project, everything else is added as a layer."""
-    return "Open in QGIS" if (item_type or "").replace("-", "_") == "map" else "Add to map"
+    return "Open in QGIS" if _kind(item_type) == "map" else "Add to map"
+
+
+def _kind(item_type: str | None) -> str:
+    """The item type with hyphens read as underscores, as the portal spells it."""
+    return (item_type or "").replace("-", "_")
 
 
 def _format_result_row(item: ItemSummary) -> str:
