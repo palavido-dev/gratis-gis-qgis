@@ -423,7 +423,7 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
         from qgis.utils import iface  # type: ignore[import-not-found]
 
         from ..tasks import format_error, run_in_task
-        from ..usage import fetch_usage, usage_text
+        from ..usage import fetch_usage
 
         profile = ConnectionStore().get(profile_name)
         window = iface.mainWindow() if iface else None
@@ -432,11 +432,12 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
             return
 
         def look(_handle: object) -> str:
-            usage = fetch_usage(get_client(profile), item.id, item.type, format_error)
-            return usage_text(item.title, usage)
+            return fetch_usage(get_client(profile), item.id, item.type, format_error)
 
-        def done(text: str) -> None:
-            QMessageBox.information(window, f"What uses {item.title}", text)
+        def done(usage: object) -> None:
+            from ..ui.usage_dialog import UsageDialog
+
+            UsageDialog(window, item.title, item.type, usage, profile.portal_url).exec()
 
         def failed(exc: BaseException) -> None:
             QMessageBox.warning(window, "GratisGIS", f"Could not look this up: {format_error(exc)}")

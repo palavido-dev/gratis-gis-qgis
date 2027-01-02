@@ -16,6 +16,11 @@ for the client library; the QGIS plugin uses its own version line in
   Sharing..., What uses this..., and Restore to a time... for data layers.
   Browser items gain Open in portal too, and "Open map in QGIS" is now
   "Open in QGIS".
+- **What uses this** now opens a proper window: the item name and type, a
+  one-line summary, the items grouped as Maps, Data collections, Dashboards
+  and Apps with who each is shared with and a link to open it in the portal,
+  and one highlighted line when data collections follow a map. Same layout
+  and words as the ArcGIS Pro add-in.
 - **Update a map that is already on the portal.** In Publish map, choose
   "Update an existing map instead..." and pick one of your maps. Layers
   already on it keep their styling, pop-ups, labels and field marks; layers
