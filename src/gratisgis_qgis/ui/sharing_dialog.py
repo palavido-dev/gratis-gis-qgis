@@ -34,8 +34,10 @@ from ..log import get_logger
 from ..portal import get_client
 from ..publish.group_share import (
     CANNOT_SEE,
+    cannot_open_for_access_text,
     cannot_open_text,
     closed_layers_for_groups,
+    layers_closed_to_everyone,
     map_layer_item_ids,
     share_closed_layers,
     sharing_check_failed_text,
@@ -233,7 +235,9 @@ class SharingDialog(QDialog):
         item_type: str = "",
     ) -> None:
         super().__init__(parent)
-        self._item_type = item_type
+        self._item_type = (item_type or "").replace("-", "_")
+        self._closed = False
+        self._working = False
         self._profile = profile
         self._item_id = item_id
         self._current = current_access
@@ -289,6 +293,7 @@ class SharingDialog(QDialog):
         )
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
+        self._buttons = buttons
         # Enter in the search box or the match list adds a group; it must
         # never press Save.
         for kind in (QDialogButtonBox.StandardButton.Save, QDialogButtonBox.StandardButton.Close):
@@ -382,13 +387,26 @@ class SharingDialog(QDialog):
             return
         super().reject()
 
+    def done(self, result: int) -> None:  # QGIS API name
+        self._closed = True
+        super().done(result)
+
+    def _work(self, on: bool) -> None:
+        """Nothing is changed while a check or a save is running."""
+        self._working = on
+        self._buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(not on)
+        self._find.setEnabled(not on)
+
     def _on_save(self) -> None:
+        if self._working:
+            return
         access = plan_sharing_change(self._current, self._chosen())
         to_share, to_unshare = self._groups.changes()
         if access is None and not to_share and not to_unshare:
             self.accept()
             return
         if self._item_type == "map" and to_share:
+            self._work(True)
             self._check_map_layers(access, to_share, to_unshare)
         else:
             self._write(access, to_share, to_unshare, {}, [])
@@ -405,6 +423,8 @@ class SharingDialog(QDialog):
             return closed_layers_for_groups(client, map_layer_item_ids(data), to_share)
 
         def asked(closed: dict[str, list[tuple[str, str]]]) -> None:
+            if self._closed:
+                return
             chosen: dict[str, list[tuple[str, str]]] = {}
             cannot_see: list[tuple[str, list[str]]] = []
             for group in to_share:
@@ -420,6 +440,9 @@ class SharingDialog(QDialog):
 
         def failed(exc: BaseException) -> None:
             _log.error("map layer check failed", exc_info=exc)
+            if self._closed:
+                return
+            self._work(False)
             QMessageBox.warning(
                 self,
                 "Not saved",
@@ -438,6 +461,7 @@ class SharingDialog(QDialog):
         chosen: dict[str, list[tuple[str, str]]],
         cannot_see: list[tuple[str, list[str]]],
     ) -> None:
+        self._work(True)
         notes: list[str] = []
         names = {g: self._groups.name_of(g) for g in [*to_share, *to_unshare]}
         if cannot_see:
@@ -456,18 +480,34 @@ class SharingDialog(QDialog):
                     f"Not done: could not share with {names.get(group, group)}: "
                     + ", ".join(titles) + "."
                 )
+            if access in ("org", "public") and self._item_type == "map":
+                # Opening the map to more people: say which of its layers
+                # those people still cannot open.
+                try:
+                    data = client.items.get_raw(self._item_id).get("data")
+                    bad = layers_closed_to_everyone(client, map_layer_item_ids(data), access)
+                    notes.append(cannot_open_for_access_text(access, bad))
+                except Exception as exc:
+                    notes.append(
+                        f"Not done: could not check the layers of the map: {format_error(exc)}"
+                    )
 
         def done(_result: Any) -> None:
             # The item may have moved between buckets (My Content
             # stays, but Public and Org listings change), so the tree
             # is refreshed rather than patched in place.
             refresh_browser_tree()
+            if self._closed:
+                return
             if notes:
                 QMessageBox.warning(self, "Sharing", "\n".join(n for n in notes if n))
             self.accept()
 
         def failed(exc: BaseException) -> None:
             _log.error("sharing change failed", exc_info=exc)
+            if self._closed:
+                return
+            self._work(False)
             QMessageBox.warning(
                 self, "Could not change sharing", sharing_error_text(exc)
             )

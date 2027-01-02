@@ -269,6 +269,9 @@ class TestGroupsWithoutABox:
         dlg._current = "private"
         dlg._groups = model
         dlg._item_type = "data_layer"
+        dlg._closed = False
+        dlg._working = False
+        dlg._work = lambda on: setattr(dlg, "_working", on)
         dlg._chosen = lambda: "org"
         dlg.accept = lambda: None
         dlg._on_save()
@@ -296,7 +299,10 @@ class TestGroupsWithoutABox:
 
 
 class TestSharingAMapChecksItsLayers:
-    def _run(self, sharing_mod: Any, monkeypatch: Any, answer: bool, closed: dict[str, Any]) -> tuple[list[str], list[str]]:
+    def _run(
+        self, sharing_mod: Any, monkeypatch: Any, answer: bool, closed: dict[str, Any],
+        access: str = "private", closed_dialog: bool = False, second_click: bool = False,
+    ) -> tuple[list[str], list[str]]:
         calls: list[str] = []
         shown: list[str] = []
         items = SimpleNamespace(
@@ -325,12 +331,45 @@ class TestSharingAMapChecksItsLayers:
         dlg._item_id = "map1"
         dlg._current = "private"
         dlg._item_type = "map"
+        dlg._closed = False
+        dlg._working = False
+        dlg._work = lambda on: setattr(dlg, "_working", on)
         dlg._groups = sharing_mod.GroupShareModel([("g", "Randolph")], {})
         dlg._groups.add("g")
-        dlg._chosen = lambda: "private"
+        dlg._chosen = lambda: access
         dlg.accept = lambda: None
+        if closed_dialog:
+            dlg._closed = True
+            # the check returns after the window was closed
+            dlg._work = lambda on: None
         dlg._on_save()
+        if second_click:
+            dlg._on_save()
         return calls, shown
+
+    def test_closing_the_window_during_the_check_saves_nothing(
+        self, sharing_mod: Any, monkeypatch: Any
+    ) -> None:
+        calls, shown = self._run(
+            sharing_mod, monkeypatch, True, {"g": [("L1", "Parks")]}, closed_dialog=True
+        )
+        assert calls == [] and shown == []
+
+    def test_a_second_click_on_save_does_nothing(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        calls, _shown = self._run(
+            sharing_mod, monkeypatch, False, {"g": [("L1", "Parks")]}, second_click=True
+        )
+        assert calls.count("share map1 g") == 1
+
+    def test_opening_the_map_to_the_organization_names_layers_still_closed(
+        self, sharing_mod: Any, monkeypatch: Any
+    ) -> None:
+        monkeypatch.setattr(sharing_mod, "layers_closed_to_everyone", lambda *_a: ["Parks"])
+        _calls, shown = self._run(sharing_mod, monkeypatch, False, {}, access="org")
+        assert any(
+            t.startswith("WARN Not done: Everyone in your organization cannot open this layer")
+            for t in shown
+        )
 
     def test_yes_shares_the_closed_layer_too(self, sharing_mod: Any, monkeypatch: Any) -> None:
         calls, shown = self._run(sharing_mod, monkeypatch, True, {"g": [("L1", "Parks")]})
