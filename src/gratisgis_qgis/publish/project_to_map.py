@@ -854,3 +854,17 @@ def _clamp_unit(x: float) -> float:
     if x > 1.0:
         return 1.0
     return float(x)
+
+
+def publish_summary(
+    layers: int, *, basemap: bool = False, unticked: int = 0, not_on_portal: int = 0
+) -> str:
+    """One short line under the Publish map lists."""
+    noun = "layer" if layers == 1 else "layers"
+    bits = [f"{layers} {noun} will be in the map" + (" (plus a basemap)" if basemap else "")]
+    if unticked:
+        bits.append(f"{unticked} left out by you")
+    if not_on_portal:
+        which = "is" if not_on_portal == 1 else "are"
+        bits.append(f"{not_on_portal} {which} not on the portal")
+    return ". ".join(bits) + "."

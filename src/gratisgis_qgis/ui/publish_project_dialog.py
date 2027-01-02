@@ -62,6 +62,7 @@ from ..publish.project_to_map import (
     PortalServiceRef,
     ProjectSnapshot,
     SkippedLayer,
+    publish_summary,
     translate,
     zoom_for_scale,
 )
@@ -87,7 +88,7 @@ class PublishProjectDialog(QDialog):
 
     def __init__(self, iface: QgisInterface, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Publish QGIS project as GratisGIS map")
+        self.setWindowTitle("Publish map")
         self.setMinimumWidth(520)
         self._iface = iface
         self._store = ConnectionStore()
@@ -100,6 +101,7 @@ class PublishProjectDialog(QDialog):
         # off the widgets at publish time so the choice survives the
         # list being rebuilt, which happens on every index refresh.
         self._excluded_layer_ids: set[str] = set()
+        self._left_out = 0
         self._busy = False
         # Set on reject: task completions landing after the user
         # dismissed the dialog must not pop message boxes or keep
@@ -136,12 +138,19 @@ class PublishProjectDialog(QDialog):
         self._included_list = QListWidget()
         self._skipped_list = QListWidget()
         self._summary_label = QLabel("")
+        self._summary_label.setWordWrap(True)
+        self._summary_label.setStyleSheet("color: gray;")
 
         # ----- Buttons -----
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Publish")
+        # Sits with the other buttons instead of as a full-width bar of its own.
+        self._update_button = buttons.addButton(
+            "Update existing map...", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self._update_button.clicked.connect(self._on_update_existing)
         buttons.accepted.connect(self._on_publish)
         buttons.rejected.connect(self.reject)
         self._buttons = buttons
@@ -153,25 +162,22 @@ class PublishProjectDialog(QDialog):
         # map" / "Layers not on the portal (won't be in the map)"
         # keeps that distinction explicit so users don't expect
         # the publish to upload anything but the map.
-        self._bulk_add_button = QPushButton(
-            "Add all missing services + basemaps to portal"
+        self._bulk_add_button = QPushButton("Add all to portal")
+        self._bulk_add_button.setToolTip(
+            "Put every service and basemap in the list on the portal, so the map can use them"
         )
         self._bulk_add_button.clicked.connect(self._on_bulk_add_missing)
         self._bulk_add_button.setVisible(False)
 
-        self._update_button = QPushButton("Update an existing map instead...")
-        self._update_button.clicked.connect(self._on_update_existing)
-
         layout = QVBoxLayout()
         layout.addLayout(form)
-        layout.addWidget(QLabel("Layers to include in the map (untick to leave out):"))
+        layout.addWidget(_muted("In the map (untick to leave a layer out)"))
         layout.addWidget(self._included_list, 2)
-        layout.addWidget(
-            QLabel("Layers not on the portal (won't be in the map):")
-        )
+        skipped_head = QHBoxLayout()
+        skipped_head.addWidget(_muted("Not on the portal, so left out"), 1)
+        skipped_head.addWidget(self._bulk_add_button)
+        layout.addLayout(skipped_head)
         layout.addWidget(self._skipped_list, 1)
-        layout.addWidget(self._bulk_add_button)
-        layout.addWidget(self._update_button)
         layout.addWidget(self._summary_label)
         layout.addWidget(buttons)
         self.setLayout(layout)
@@ -238,6 +244,7 @@ class PublishProjectDialog(QDialog):
         a task (index load, item create, map publish) is running."""
         self._busy = busy
         self._buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(not busy)
+        self._update_button.setEnabled(not busy)
         self._bulk_add_button.setEnabled(
             not busy and self._bulk_add_button.isVisible()
         )
@@ -344,17 +351,9 @@ class PublishProjectDialog(QDialog):
         self._bulk_add_button.setEnabled(bulk_ready and not self._busy)
         self._bulk_add_button.setVisible(skipped_with_actions > 0)
 
-        kept = len(result.data.get("layers", []))
-        skip = len(result.skipped)
-        basemap_note = ""
-        if result.data.get("basemap"):
-            basemap_note = " (plus 1 basemap)"
-        self._summary_label.setText(
-            f"{kept} layer(s){basemap_note} will be referenced from the new "
-            f"map; {skip} skipped. Viewport center: "
-            f"{snapshot.viewport.center_lng:.4f}, {snapshot.viewport.center_lat:.4f} "
-            f"@ zoom {snapshot.viewport.zoom:.1f}."
-        )
+        # Counted from what will be published (unticked layers removed),
+        # the same way as after a tick, so both paths read alike.
+        self._refresh_summary()
         # Publish stays enabled even when 0 layers map -- an empty
         # map is a legitimate starting point. The skipped list
         # already tells the user which canvas layers won't carry
@@ -394,18 +393,21 @@ class PublishProjectDialog(QDialog):
             ],
             viewport=snapshot.viewport,
         )
+        # Only ids still in the project count: a removed layer's id can
+        # stay in the set.
+        self._left_out = len(snapshot.layers) - len(kept.layers)
         return translate(kept, portal_index=self._index)
 
     def _refresh_summary(self) -> None:
         """Recount what will be published, without rebuilding the list."""
         result = self._publish_translation()
-        kept = len(result.data.get("layers", []))
-        basemap_note = " (plus 1 basemap)" if result.data.get("basemap") else ""
-        left_out = len(self._excluded_layer_ids)
-        excluded_note = f", {left_out} unticked" if left_out else ""
         self._summary_label.setText(
-            f"{kept} layer(s){basemap_note} will be referenced from the new "
-            f"map{excluded_note}."
+            publish_summary(
+                len(result.data.get("layers", [])),
+                basemap=bool(result.data.get("basemap")),
+                unticked=self._left_out,
+                not_on_portal=len(result.skipped),
+            )
         )
 
     # ----- Actions on skipped rows -----
@@ -859,6 +861,12 @@ def _format_source(source: dict[str, object]) -> str:
         # aren't tracked through portal admin.
         return f"{service_type} layer {layer_id} ({url}) - not a portal item"
     return kind
+
+
+def _muted(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet("color: gray;")
+    return label
 
 
 def _fetch_portal_index(profile: ConnectionProfile) -> PortalIndex:
