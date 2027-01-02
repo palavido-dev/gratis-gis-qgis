@@ -97,6 +97,12 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **Sharing a map with a group checks its layers**, like the Pro add-in. If the
+  group cannot open some of the map's layers you are asked "Share 2 layers with
+  Randolph?" (Share layers / Don't share), and layers you cannot open yourself
+  are reported as "Not done". If the check cannot be made, nothing is saved.
+  Opening a map to your organization or the public names any of its layers
+  those people still cannot open.
 - **Publish map is tidier.** The window is called Publish map. "Update existing
   map..." now sits with Publish and Cancel instead of as a full-width bar,
   "Add all to portal" sits beside the list it acts on, the list headings are

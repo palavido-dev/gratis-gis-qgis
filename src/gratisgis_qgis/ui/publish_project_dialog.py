@@ -50,6 +50,7 @@ from ..publish.group_share import (
     closed_layers_for_groups,
     layers_closed_to_everyone,
     left_as_they_were_text,
+    map_layer_item_ids,
     share_closed_layers,
     share_failure_text,
     share_item_with_groups,
@@ -821,14 +822,7 @@ class PublishProjectDialog(QDialog):
 
 def _data_layer_item_ids(data: dict[str, object]) -> list[str]:
     """Portal items the map's own layer list draws from."""
-    out: list[str] = []
-    layers = data.get("layers")
-    for layer in layers if isinstance(layers, list) else []:
-        source = layer.get("source") if isinstance(layer, dict) else None
-        item_id = source.get("itemId") if isinstance(source, dict) else None
-        if isinstance(item_id, str) and item_id:
-            out.append(item_id)
-    return out
+    return map_layer_item_ids(data)
 
 
 # -----------------------------------------------------------

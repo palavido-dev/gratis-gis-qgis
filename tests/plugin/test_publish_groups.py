@@ -22,10 +22,12 @@ from gratisgis_qgis.publish.group_share import (
     closed_layers_question,
     layers_closed_to_everyone,
     left_as_they_were_text,
+    map_layer_item_ids,
     share_closed_layers,
     share_failure_text,
     share_item_with_groups,
     share_question,
+    sharing_check_failed_text,
 )
 from gratisgis_qgis.tasks import InlineTaskHandle
 from tests.plugin.conftest import install_qgis_stub
@@ -542,3 +544,16 @@ class TestAskShareLayers:
     def test_dont_share_says_no(self, monkeypatch: pytest.MonkeyPatch) -> None:
         answer, _seen = self._run(monkeypatch, "Don't share")
         assert answer is False
+
+
+class TestMapLayerHelpers:
+    def test_layer_item_ids_come_from_the_layer_sources(self) -> None:
+        data = {"layers": [{"source": {"itemId": "a"}}, {"source": {"url": "x"}}, {"source": {"itemId": "b"}}]}
+        assert map_layer_item_ids(data) == ["a", "b"]
+        assert map_layer_item_ids(None) == [] and map_layer_item_ids({"layers": 3}) == []
+
+    def test_sharing_check_failed_text(self) -> None:
+        assert sharing_check_failed_text(["Crew"], "offline.") == (
+            "Could not check whether Crew can open the layers of this map (offline), "
+            "so nothing was changed."
+        )
