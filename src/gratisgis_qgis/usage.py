@@ -121,10 +121,10 @@ def updated_word(raw: object) -> str:
 
 
 def row_detail(row: dict[str, Any]) -> str:
-    """Second line of a row: "Shared with Your organization, Updated Dec 3, 2026"."""
+    """Second line of a row: "Your organization \u00b7 Updated Dec 3, 2026"."""
     bits: list[str] = []
     if who := access_word(row.get("access")):
-        bits.append(f"Shared with {who}")
+        bits.append(who)
     if when := updated_word(row.get("updatedAt")):
         bits.append(f"Updated {when}")
     return " \u00b7 ".join(bits)
@@ -149,7 +149,7 @@ def _count_phrase(heading: str, n: int) -> str:
 
 
 def summary_line(usage: Usage) -> str:
-    """"Used by 2 maps and 1 data collection", "Nothing uses this yet",
+    """"Used by 2 maps and 1 data collection", "Nothing you can open uses this",
     or "" when the lookup failed (the warning says so)."""
     if usage.dependents_error is not None:
         return ""
@@ -159,7 +159,7 @@ def summary_line(usage: Usage) -> str:
             return ""
         if usage.is_map and not usage.collections_hidden and usage.collection_count > 0:
             return f"Used by {_count_phrase('Data collections', usage.collection_count)}"
-        return "Nothing uses this yet"
+        return "Nothing you can open uses this"
     parts = [_count_phrase(h, len(rows)) for h, rows in groups]
     joined = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
     return f"Used by {joined}"

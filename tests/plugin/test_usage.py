@@ -68,7 +68,7 @@ class TestWindowWords:
 
     def test_summary_matches_pro(self) -> None:
         assert summary_line(Usage(dependents=_rows())) == "Used by 2 maps and 1 data collection"
-        assert summary_line(Usage()) == "Nothing uses this yet"
+        assert summary_line(Usage()) == "Nothing you can open uses this"
         one = [{"type": "map", "title": "a"}]
         assert summary_line(Usage(dependents=one)) == "Used by 1 map"
         three = [*_rows(), {"type": "dashboard", "title": "D"}]
@@ -95,15 +95,15 @@ class TestWindowWords:
     def test_a_viewer_who_may_not_ask_about_collections_sees_no_failure(self) -> None:
         u = fetch_usage(_client([], PortalError("Forbidden", status=403)), "m", "map", _err)
         assert u.collections_hidden and u.collections_error is None
-        assert warning_line(u) == "" and summary_line(u) == "Nothing uses this yet"
+        assert warning_line(u) == "" and summary_line(u) == "Nothing you can open uses this"
 
     def test_no_double_full_stop(self) -> None:
         assert ".." not in warning_line(Usage(dependents_error="Offline."))
         assert ".." not in warning_line(Usage(is_map=True, collections_error="403."))
 
     def test_row_detail_uses_portal_words(self) -> None:
-        assert row_detail(_rows()[1]) == "Shared with Your organization \u00b7 Updated Dec 3, 2026"
-        assert row_detail(_rows()[2]) == "Shared with Public"
+        assert row_detail(_rows()[1]) == "Your organization \u00b7 Updated Dec 3, 2026"
+        assert row_detail(_rows()[2]) == "Public"
         assert row_detail({}) == "" and updated_word("not a date") == ""
 
     def test_type_line_and_page_link(self) -> None:

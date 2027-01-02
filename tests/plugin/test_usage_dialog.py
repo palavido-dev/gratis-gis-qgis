@@ -81,14 +81,14 @@ class TestUsageDialog:
         assert "Used by 1 map and 1 data collection" in text
         assert "1 data collection follows this map." in text
         assert "Maps (1)" in text and "Data collections (1)" in text
-        assert "Shared with Your organization" in text
+        assert "Your organization" in text
         assert 'href="https://p.example/items/m1">Open in portal' in text
         assert "Items you can't open are not listed here." in text
 
     def test_an_unused_layer_says_so_with_no_list(self, mod: ModuleType) -> None:
         mod.UsageDialog(None, "Parcels", "data_layer", Usage(), "https://p.example")
         text = "\n".join(_Label.shown)
-        assert "Nothing uses this yet" in text and "Layer" in text
+        assert "Nothing you can open uses this" in text and "Layer" in text
         assert "Open in portal" not in text and "follows" not in text
 
     def test_titles_are_shown_as_typed_never_as_markup(self, mod: ModuleType) -> None:
@@ -98,4 +98,4 @@ class TestUsageDialog:
         assert _Label.formats[nasty] == 2
         link = next(t for t in _Label.formats if "Open in portal" in t)
         assert _Label.formats[link] == 1
-        assert _Label.formats["Shared with Your organization"] == 2
+        assert _Label.formats["Your organization"] == 2
