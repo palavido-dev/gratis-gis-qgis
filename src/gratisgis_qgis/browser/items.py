@@ -338,11 +338,17 @@ def sharing_action(
         # Groups and current shares come from the portal, so they are
         # fetched on a worker before the dialog opens; the dialog
         # itself never talks to the network except on Save.
-        def fetch(_handle: object) -> tuple[list, list[str]]:
+        def fetch(_handle: object) -> tuple[list, dict[str, str]]:
             client = get_client(profile)
-            return (client.groups.list(), client.items.list_group_shares(item.id))
+            groups = client.groups.list()
+            if profile.user_id:
+                # GET /groups also lists org and public groups the person is
+                # not in; only their own are offered, as in Publish map.
+                mine = client.groups.my_group_ids(profile.user_id)
+                groups = [g for g in groups if g.id in mine]
+            return (groups, client.items.group_shares(item.id))
 
-        def done(result: tuple[list, list[str]]) -> None:
+        def done(result: tuple[list, dict[str, str]]) -> None:
             groups, shared = result
             SharingDialog(
                 profile,
@@ -351,7 +357,7 @@ def sharing_action(
                 item.access or "private",
                 parent_widget,
                 groups=[(g.id, g.name) for g in groups],
-                shared_group_ids=shared,
+                shared_groups=shared,
             ).exec()
 
         def failed(exc: BaseException) -> None:
@@ -446,6 +452,38 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
 
     action.triggered.connect(launch)
     return action
+
+
+def update_from_project_action(profile_name: str, item: ItemSummary, parent: object) -> object:
+    """The "Update from QGIS project..." action on a map."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("Update from QGIS project...", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtWidgets import QMessageBox  # type: ignore[import-not-found]
+        from qgis.utils import iface  # type: ignore[import-not-found]
+
+        profile = ConnectionStore().get(profile_name)
+        window = iface.mainWindow() if iface else None
+        if profile is None or not profile.authcfg_id:
+            QMessageBox.information(window, "GratisGIS", "Sign in to your GratisGIS portal first.")
+            return
+        from ..ui.publish_project_dialog import launch_update_from_project
+
+        launch_update_from_project(iface, profile, item.id, item.title)
+
+    action.triggered.connect(launch)
+    return action
+
+
+def update_actions(profile_name: str, item: ItemSummary, parent: object) -> list[object]:
+    """"Update from QGIS project..." only on a map the person owns, as
+    the Update map list does; a viewer's update would just fail."""
+    profile = ConnectionStore().get(profile_name)
+    if profile is None or not profile.user_id or item.owner_id != profile.user_id:
+        return []
+    return [update_from_project_action(profile_name, item, parent)]
 
 
 def restore_action(
@@ -1819,6 +1857,7 @@ class MapItem(QgsDataItem):
             *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
+            *update_actions(self._profile_name, self._item, parent),
         ]
 
 
