@@ -24,11 +24,15 @@ def sharing_mod(monkeypatch: pytest.MonkeyPatch) -> Any:
             "qgis.PyQt.QtWidgets": {
                 name: type(name, (), {})
                 for name in (
-                    "QCheckBox", "QScrollArea", "QLineEdit", "QDialog", "QDialogButtonBox", "QLabel",
-                    "QMessageBox", "QRadioButton", "QVBoxLayout", "QWidget",
+                    "QDialog", "QDialogButtonBox", "QFrame", "QHBoxLayout", "QLabel", "QLineEdit",
+                    "QListWidget", "QMessageBox", "QPushButton", "QRadioButton", "QScrollArea",
+                    "QVBoxLayout", "QWidget",
                 )
             },
-            "qgis.PyQt.QtCore": {"QSettings": type("QSettings", (), {})},
+            "qgis.PyQt.QtCore": {
+                "QSettings": type("QSettings", (), {}),
+                "Qt": SimpleNamespace(Key=SimpleNamespace(Key_Return=1, Key_Enter=2)),
+            },
         },
     )
     import gratisgis_qgis.ui.sharing_dialog as mod
@@ -247,7 +251,7 @@ class TestGroupsWithoutABox:
     def test_no_boxes_at_all_unshares_nothing(self, sharing_mod: Any) -> None:
         assert sharing_mod.plan_group_share_changes(["a", "b"], [], []) == ([], [])
 
-    def _save(self, sharing_mod: Any, monkeypatch: Any, boxes: list[Any]) -> list[str]:
+    def _save(self, sharing_mod: Any, monkeypatch: Any, model: Any) -> list[str]:
         calls: list[str] = []
         items = SimpleNamespace(
             update=lambda *a, **k: calls.append("update"),
@@ -263,50 +267,107 @@ class TestGroupsWithoutABox:
         dlg._profile = object()
         dlg._item_id = "i"
         dlg._current = "private"
-        dlg._initial_groups = ["hidden", "shown"]
-        dlg._group_boxes = boxes
+        dlg._groups = model
         dlg._chosen = lambda: "org"
         dlg.accept = lambda: None
         dlg._on_save()
         return calls
 
-    def test_saving_keeps_a_hidden_group_share(self, sharing_mod: Any, monkeypatch: Any) -> None:
-        calls = self._save(sharing_mod, monkeypatch, [("shown", TestSharingDialogGroups._Box(True))])
-        assert calls == ["update"]
+    def test_saving_keeps_a_share_with_a_group_the_person_cannot_see(
+        self, sharing_mod: Any, monkeypatch: Any
+    ) -> None:
+        model = sharing_mod.GroupShareModel([("shown", "Shown")], {"hidden": "view", "shown": "view"})
+        assert self._save(sharing_mod, monkeypatch, model) == ["update"]
 
     def test_saving_when_the_group_list_did_not_load_removes_no_group(
         self, sharing_mod: Any, monkeypatch: Any
     ) -> None:
-        assert self._save(sharing_mod, monkeypatch, []) == ["update"]
+        model = sharing_mod.GroupShareModel([], {"a": "view", "b": "edit"})
+        assert self._save(sharing_mod, monkeypatch, model) == ["update"]
+
+    def test_remove_and_add_become_calls(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        model = sharing_mod.GroupShareModel(
+            [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")], {"a": "view"}
+        )
+        model.remove("a")
+        model.add("c")
+        assert self._save(sharing_mod, monkeypatch, model) == ["update", "share c", "unshare a"]
 
 
-class TestSharingDialogGroups:
-    class _Box:
-        def __init__(self, checked: bool) -> None:
-            self._checked = checked
-
-        def isChecked(self) -> bool:  # Qt API name
-            return self._checked
-
-    def test_chosen_groups_reads_the_checked_boxes(
-        self, sharing_mod: Any
-    ) -> None:
+class TestCloseWithUnsavedChanges:
+    def _dialog(self, sharing_mod: Any, monkeypatch: Any, dirty: bool, confirm: bool) -> list[str]:
+        closed: list[str] = []
+        monkeypatch.setattr(sharing_mod.QDialog, "reject", lambda _self: closed.append("closed"), raising=False)
+        monkeypatch.setattr(sharing_mod, "_confirm_close", lambda _p: confirm)
         dlg = sharing_mod.SharingDialog.__new__(sharing_mod.SharingDialog)
-        dlg._group_boxes = [
-            ("g-1", self._Box(True)),
-            ("g-2", self._Box(False)),
-            ("g-3", self._Box(True)),
-        ]
-        assert dlg._chosen_groups() == ["g-1", "g-3"]
+        dlg._dirty = lambda: dirty
+        dlg.reject()
+        return closed
 
-    def test_a_dialog_without_a_group_section_chooses_none(
-        self, sharing_mod: Any
-    ) -> None:
-        """The fetch-failure fallback opens without the section, and
-        saving from it must not unshare anything."""
-        dlg = sharing_mod.SharingDialog.__new__(sharing_mod.SharingDialog)
-        dlg._group_boxes = []
-        assert dlg._chosen_groups() == []
+    def test_nothing_changed_closes_without_asking(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        assert self._dialog(sharing_mod, monkeypatch, False, False) == ["closed"]
+
+    def test_changes_ask_and_keep_editing_stays_open(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        assert self._dialog(sharing_mod, monkeypatch, True, False) == []
+
+    def test_changes_can_be_thrown_away(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        assert self._dialog(sharing_mod, monkeypatch, True, True) == ["closed"]
+
+
+class TestEnterAddsAndDoesNotSave:
+    def test_enter_in_the_match_list_adds_the_highlighted_group(self, sharing_mod: Any) -> None:
+        got: list[int] = []
+        lst = sharing_mod._MatchList.__new__(sharing_mod._MatchList)
+        lst.on_enter = got.append
+        lst.currentRow = lambda: 3  # type: ignore[method-assign]
+        for key in (1, 2):
+            lst.keyPressEvent(SimpleNamespace(key=lambda k=key: k))
+        assert got == [3, 3]
+
+
+class TestGroupShareModel:
+    def _model(self, sharing_mod: Any, n: int = 3) -> Any:
+        groups = [(f"g{i}", f"Group {i:02d}") for i in range(n)]
+        return sharing_mod.GroupShareModel(groups, {"g1": "view", "g2": "edit", "other": "view"})
+
+    def test_rows_list_only_groups_with_access_with_portal_words(self, sharing_mod: Any) -> None:
+        m = self._model(sharing_mod)
+        assert m.rows() == [("g1", "Group 01", "Can view"), ("g2", "Group 02", "Can edit data")]
+        assert m.other_count == 1 and not m.dirty
+
+    def test_an_added_group_reads_not_saved_yet_and_can_be_taken_back(self, sharing_mod: Any) -> None:
+        m = self._model(sharing_mod)
+        m.add("g0")
+        assert ("g0", "Group 00", "Can view (not saved yet)") in m.rows()
+        assert m.changes() == (["g0"], []) and m.dirty
+        m.remove("g0")
+        assert not m.dirty
+
+    def test_removing_and_adding_back_keeps_the_stored_permission(self, sharing_mod: Any) -> None:
+        m = self._model(sharing_mod)
+        m.remove("g2")
+        assert m.changes() == ([], ["g2"])
+        m.add("g2")
+        assert ("g2", "Group 02", "Can edit data") in m.rows() and not m.dirty
+
+    def test_matches_wait_for_typing_when_there_are_many_groups(self, sharing_mod: Any) -> None:
+        m = self._model(sharing_mod, 300)
+        assert m.matches("") == ([], 0)
+        found, more = m.matches("group 1")
+        assert len(found) == 6 and more > 0
+        assert m.matches("zzz") == ([], 0)
+
+    def test_matches_leave_out_groups_that_already_have_access(self, sharing_mod: Any) -> None:
+        m = self._model(sharing_mod, 300)
+        assert all(g not in ("g1", "g2") for g, _n in m.matches("group 0")[0])
+
+    def test_a_short_list_is_offered_whole(self, sharing_mod: Any) -> None:
+        m = self._model(sharing_mod, 5)
+        assert [g for g, _n in m.matches("")[0]] == ["g0", "g3", "g4"]
+
+    def test_permission_words(self, sharing_mod: Any) -> None:
+        assert sharing_mod.PERMISSION_WORDS["view"] == "Can view"
+        assert sharing_mod.PERMISSION_WORDS["edit"] == "Can edit data"
 
 
 class TestClientGroupSurface:
@@ -330,6 +391,7 @@ class TestClientGroupSurface:
 
         endpoint = ItemsEndpoint(_Http())  # type: ignore[arg-type]
         assert endpoint.list_group_shares("i-1") == ["g-1", "g-2"]
+        assert endpoint.group_shares("i-1") == {"g-1": "", "g-2": ""}
 
     def test_share_and_unshare_speak_the_portal_dto(self) -> None:
         from gratisgis_client.endpoints.items import ItemsEndpoint

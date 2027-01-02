@@ -97,6 +97,12 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **The Sharing window** is rebuilt like the Pro add-in's: Who can see it, then
+  only the groups that already have access (with Can view or Can edit data and
+  Remove), then a search box to add a group. It copes with hundreds of groups,
+  says "Also shared with N other groups you are not in" for shares it does not
+  touch, keeps Save and Close outside the scrolling part, and asks "Close
+  without saving?" when you close with changes.
 - The question before opening a map's closed layers to a group is short now:
   "Share 2 layers with Randolph?", one line naming the layers, the rest behind
   Details, and buttons named for what they do: Share layers and Don't share.
