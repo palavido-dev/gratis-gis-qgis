@@ -7,7 +7,7 @@ must come back as a note, never undo a publish that worked.
 from __future__ import annotations
 
 from types import ModuleType, SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -76,11 +76,18 @@ class TestShareFailureText:
 
 class _Box:
     def __init__(self, text: str = "") -> None:
-        self.text = text
+        self.text = lambda: text  # type: ignore[assignment]
         self.checked = False
+        self.visible = True
 
     def isChecked(self) -> bool:
         return self.checked
+
+    def setChecked(self, v: bool) -> None:
+        self.checked = v
+
+    def setVisible(self, v: bool) -> None:
+        self.visible = v
 
     def deleteLater(self) -> None:
         pass
@@ -111,8 +118,46 @@ class _Container:
     def __init__(self) -> None:
         self.visible = False
 
+    def deleteLater(self) -> None:
+        pass
+
     def setVisible(self, v: bool) -> None:
         self.visible = v
+
+
+class _Signal:
+    def __init__(self) -> None:
+        self.fns: list[Any] = []
+
+    def connect(self, fn: Any) -> None:
+        self.fns.append(fn)
+
+
+class _Edit:
+    instances: ClassVar[list[Any]] = []
+
+    def __init__(self) -> None:
+        self.textChanged = _Signal()
+        _Edit.instances.append(self)
+
+    def setPlaceholderText(self, _t: str) -> None: ...
+
+    def setClearButtonEnabled(self, _v: bool) -> None: ...
+
+
+class _Area:
+    instances: ClassVar[list[Any]] = []
+
+    def __init__(self) -> None:
+        _Area.instances.append(self)
+
+    def setWidgetResizable(self, _v: bool) -> None: ...
+
+    def setMinimumHeight(self, _v: int) -> None: ...
+
+    def setMaximumHeight(self, _v: int) -> None: ...
+
+    def setWidget(self, _w: Any) -> None: ...
 
 
 @pytest.fixture
@@ -122,7 +167,7 @@ def picker(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         {
             "qgis.PyQt.QtWidgets": {
                 n: type(n, (), {})
-                for n in ("QCheckBox", "QLabel", "QVBoxLayout", "QWidget")
+                for n in ("QCheckBox", "QLabel", "QLineEdit", "QScrollArea", "QVBoxLayout", "QWidget")
             }
         },
     )
@@ -133,7 +178,39 @@ def picker(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(m, "QLabel", _Box)
     monkeypatch.setattr(m, "QVBoxLayout", lambda _w: _Layout())
     monkeypatch.setattr(m, "QWidget", lambda _p=None: _Container())
+    monkeypatch.setattr(m, "QLineEdit", _Edit)
+    monkeypatch.setattr(m, "QScrollArea", _Area)
     return m
+
+
+class TestManyGroups:
+    def test_a_few_groups_get_no_search_box_or_scrolling(self, picker: ModuleType) -> None:
+        _Edit.instances.clear()
+        _Area.instances.clear()
+        picker.add_group_checks(_Layout(), [(str(i), f"G{i}") for i in range(3)], (), [])
+        assert _Edit.instances == [] and _Area.instances == []
+
+    def test_hundreds_of_groups_get_a_find_box_and_a_scroll_area(self, picker: ModuleType) -> None:
+        _Edit.instances.clear()
+        _Area.instances.clear()
+        boxes: list[tuple[str, Any]] = []
+        picker.add_group_checks(
+            _Layout(), [(str(i), f"Crew {i}") for i in range(300)], {"7"}, boxes
+        )
+        assert len(_Edit.instances) == 1 and len(_Area.instances) == 1
+        assert [g for g, b in boxes if b.isChecked()] == ["7"]
+        _Edit.instances[0].textChanged.fns[0]("crew 29")
+        shown = [b.text() for _g, b in boxes if b.visible]
+        assert "Crew 29" in shown and "Crew 290" in shown and "Crew 3" not in shown
+
+    def test_searching_keeps_ticks_on_hidden_groups(self, picker: ModuleType) -> None:
+        boxes: list[tuple[str, Any]] = []
+        picker.add_group_checks(_Layout(), [("a", "Alpha"), ("b", "Beta")], {"a"}, boxes)
+        picker.filter_boxes(boxes, "beta")
+        assert [b.visible for _g, b in boxes] == [False, True]
+        assert picker.chosen_group_ids(boxes) == ["a"]
+        picker.filter_boxes(boxes, "  ")
+        assert all(b.visible for _g, b in boxes)
 
 
 class TestGroupPicker:
@@ -141,7 +218,7 @@ class TestGroupPicker:
         box, layout = _Container(), _Layout()
         boxes: list[tuple[str, Any]] = []
         picker.fill_group_box(box, layout, [("g1", "A"), ("g2", "B")], boxes)
-        assert box.visible and [b.text for _g, b in boxes] == ["A", "B"]
+        assert box.visible and [b.text() for _g, b in boxes] == ["A", "B"]
         boxes[1][1].checked = True
         assert picker.chosen_group_ids(boxes) == ["g2"]
 
@@ -216,7 +293,7 @@ class TestRasterPipelineSharesWithGroups:
                 },
                 "qgis.PyQt.QtWidgets": {
                     n: type(n, (), {})
-                    for n in ("QApplication", "QCheckBox", "QComboBox", "QDialog",
+                    for n in ("QApplication", "QCheckBox", "QScrollArea", "QComboBox", "QDialog",
                               "QDialogButtonBox", "QFileDialog", "QFormLayout",
                               "QHBoxLayout", "QLabel", "QLineEdit", "QListWidget",
                               "QListWidgetItem", "QMessageBox", "QPlainTextEdit",

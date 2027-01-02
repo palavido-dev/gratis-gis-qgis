@@ -8,12 +8,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from qgis.PyQt.QtWidgets import QCheckBox, QLabel, QVBoxLayout, QWidget
+from qgis.PyQt.QtWidgets import (
+    QCheckBox,
+    QLabel,
+    QLineEdit,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..portal import get_client
 from ..tasks import run_in_task
 
 GROUPS_LABEL = "Also share with these groups:"
+
+FIND_AT = 8
+"""With more groups than this a "Find a group" box appears."""
+
+SCROLL_AT = 8
+"""With more groups than this the list scrolls instead of growing."""
 
 
 def make_group_box(parent: QWidget | None = None) -> tuple[QWidget, QVBoxLayout]:
@@ -32,9 +45,6 @@ def fill_group_box(
     boxes: list[tuple[str, Any]],
 ) -> None:
     """Replace the tick boxes with ``groups`` (id, name); hide if none."""
-    for _gid, old in boxes:
-        layout.removeWidget(old)
-        old.deleteLater()
     boxes.clear()
     while layout.count():
         item = layout.takeAt(0)
@@ -45,11 +55,54 @@ def fill_group_box(
         box.setVisible(False)
         return
     layout.addWidget(QLabel(GROUPS_LABEL))
+    add_group_checks(layout, groups, (), boxes)
+    box.setVisible(True)
+
+
+def filter_boxes(boxes: list[tuple[str, Any]], text: str) -> None:
+    """Show only the groups whose name contains ``text`` (any case).
+
+    Hidden boxes keep their ticks, so what is chosen never changes by
+    searching."""
+    needle = text.strip().lower()
+    for _gid, check in boxes:
+        check.setVisible(not needle or needle in check.text().lower())
+
+
+def add_group_checks(
+    layout: Any,
+    groups: list[tuple[str, str]],
+    checked: Any,
+    boxes: list[tuple[str, Any]],
+) -> None:
+    """Tick boxes for ``groups`` in ``layout``: a "Find a group" box and a
+    scrolling area once there are many, so hundreds of groups stay usable."""
+    ticked = set(checked)
+    find = None
+    if len(groups) > FIND_AT:
+        find = QLineEdit()
+        find.setPlaceholderText("Find a group")
+        find.setClearButtonEnabled(True)
+        layout.addWidget(find)
+    holder = QWidget()
+    inner = QVBoxLayout(holder)
+    inner.setContentsMargins(0, 0, 0, 0)
     for group_id, name in groups:
         check = QCheckBox(name)
-        layout.addWidget(check)
+        check.setChecked(group_id in ticked)
+        inner.addWidget(check)
         boxes.append((group_id, check))
-    box.setVisible(True)
+    if len(groups) > SCROLL_AT:
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setMinimumHeight(150)
+        area.setMaximumHeight(240)
+        area.setWidget(holder)
+        layout.addWidget(area)
+    else:
+        layout.addWidget(holder)
+    if find is not None:
+        find.textChanged.connect(lambda text: filter_boxes(boxes, text))
 
 
 def chosen_group_ids(boxes: list[tuple[str, Any]]) -> list[str]:
