@@ -80,6 +80,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- The question before opening a map's closed layers to a group is short now:
+  "Share 2 layers with Randolph?", one line naming the layers, the rest behind
+  Details, and buttons named for what they do: Share layers and Don't share.
+  Enter and Esc give Don't share.
 - **Many groups are easy to handle.** The Sharing window and the publish
   dialogs show the groups in a scrolling list with a "Find a group" box once
   there are more than eight. Searching never changes what is ticked.

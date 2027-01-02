@@ -13,12 +13,13 @@ import pytest
 
 from gratisgis_client.errors import PortalError
 from gratisgis_qgis.publish.group_share import (
-    already_on_portal_question,
+    ShareQuestion,
     cannot_open_for_access_text,
     cannot_open_sentence,
     cannot_open_text,
     check_failed_text,
     closed_layers_for_groups,
+    closed_layers_question,
     layers_closed_to_everyone,
     left_as_they_were_text,
     share_closed_layers,
@@ -422,14 +423,21 @@ class TestMapOpenedToEveryone:
 
 class TestPro2516Wording:
     def test_question_singular_and_plural(self) -> None:
-        one = already_on_portal_question("Crew", ["Roads"])
-        assert one == (
-            "People in Crew cannot open this layer that is already on the portal: Roads.\n\n"
-            "Share it with Crew? If you say No, it stays as it is and the group sees the map without it."
+        one = closed_layers_question("Crew", ["Roads"])
+        assert isinstance(one, ShareQuestion)
+        assert one.heading == "Share this layer with Crew?"
+        assert one.line == "People in Crew can't open it yet: Roads."
+        assert one.details == (
+            "If you don't share, it stays as it is and the group sees the map without it."
         )
-        many = already_on_portal_question("Crew", ["a", "b", "c", "d", "e", "f"])
-        assert "these layers that are already on the portal: a, b, c, d, e and 1 more." in many
-        assert "they stay as they are" in many
+        assert (one.share_label, one.skip_label) == ("Share layer", "Don't share")
+        many = closed_layers_question("Randolph", ["Parks", "Wells"])
+        assert many.heading == "Share 2 layers with Randolph?"
+        assert many.line == "People in Randolph can't open them yet: Parks, Wells."
+        assert many.share_label == "Share layers"
+        six = closed_layers_question("Crew", ["a", "b", "c", "d", "e", "f"])
+        assert "a, b, c, d, e and 1 more." in six.line
+        assert "they stay as they are" in six.details
 
     def test_no_and_failed_check_lines(self) -> None:
         assert left_as_they_were_text("Crew", ["Roads"]).startswith(
