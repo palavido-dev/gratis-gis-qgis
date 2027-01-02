@@ -39,17 +39,6 @@ STYLING_KEPT = (
 )
 
 
-def collections_question(count: int, titles: list[str]) -> str:
-    """The yes/no box when data collections follow the map."""
-    noun = "data collection follows" if count == 1 else "data collections follow"
-    more = " (and more; the portal listed only some)" if count > len(titles) else ""
-    return (
-        f"{count} {noun} this map: {', '.join(titles)}{more}.\n\n"
-        "Layers already on the map keep their field marks. "
-        "New layers are added without one. Update the map?"
-    )
-
-
 def collections_unchecked(why: str) -> str:
     return (
         "Data collections that use this map could not be checked "
@@ -150,6 +139,49 @@ class MapMerge:
         if self.kept:
             lines.append(STYLING_KEPT)
         return lines
+
+
+def _names(titles: list[str], limit: int = 3) -> str:
+    shown = ", ".join(titles[:limit])
+    more = len(titles) - limit
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _layers(n: int) -> str:
+    return f"{n} layer" if n == 1 else f"{n} layers"
+
+
+def preview_lines(merge: MapMerge) -> list[str]:
+    """What an update would do, in the Update map window's words."""
+    lines: list[str] = []
+    if merge.added:
+        lines.append(f"Adds {_layers(len(merge.added))}: {_names(merge.added)}")
+    else:
+        lines.append("Nothing new to add")
+    if merge.removed:
+        lines.append(f"Takes out {_layers(len(merge.removed))}: {_names(merge.removed)}")
+    stay = len(merge.kept) + len(merge.left_in_place)
+    lines.append(
+        "1 layer stays as it is" if stay == 1 else f"{stay} layers stay as they are"
+    )
+    lines.append("Styling on the portal won't change.")
+    return lines
+
+
+def preview_warning(collection_count: int, adding: bool = True) -> str:
+    """The one highlighted line, only when data collections follow the map
+    and layers are being added."""
+    if collection_count <= 0 or not adding:
+        return ""
+    lead = (
+        "1 data collection follows"
+        if collection_count == 1
+        else f"{collection_count} data collections follow"
+    )
+    return (
+        f"{lead} this map. Crews can't collect on new layers until you turn "
+        "editing on for them in the portal map."
+    )
 
 
 def stored_layers(stored: dict[str, Any]) -> list[dict[str, Any]] | None:

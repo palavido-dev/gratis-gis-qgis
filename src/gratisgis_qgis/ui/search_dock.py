@@ -399,6 +399,7 @@ class GratisGISSearchDock(QDockWidget):
             open_in_portal_action,
             restore_action,
             sharing_action,
+            update_actions,
             usage_action,
         )
 
@@ -409,6 +410,9 @@ class GratisGISSearchDock(QDockWidget):
         menu.addSeparator()
         menu.addAction(sharing_action(profile.name, summary, menu))
         menu.addAction(usage_action(profile.name, summary, menu))
+        if _kind(summary.type) == "map":
+            for action in update_actions(profile.name, summary, menu):
+                menu.addAction(action)
         if _kind(summary.type) == "data_layer":
             menu.addAction(restore_action(profile.name, summary, None, menu))
         menu.addSeparator()

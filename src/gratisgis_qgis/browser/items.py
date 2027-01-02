@@ -448,6 +448,38 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
     return action
 
 
+def update_from_project_action(profile_name: str, item: ItemSummary, parent: object) -> object:
+    """The "Update from QGIS project..." action on a map."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("Update from QGIS project...", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtWidgets import QMessageBox  # type: ignore[import-not-found]
+        from qgis.utils import iface  # type: ignore[import-not-found]
+
+        profile = ConnectionStore().get(profile_name)
+        window = iface.mainWindow() if iface else None
+        if profile is None or not profile.authcfg_id:
+            QMessageBox.information(window, "GratisGIS", "Sign in to your GratisGIS portal first.")
+            return
+        from ..ui.publish_project_dialog import launch_update_from_project
+
+        launch_update_from_project(iface, profile, item.id, item.title)
+
+    action.triggered.connect(launch)
+    return action
+
+
+def update_actions(profile_name: str, item: ItemSummary, parent: object) -> list[object]:
+    """"Update from QGIS project..." only on a map the person owns, as
+    the Update map list does; a viewer's update would just fail."""
+    profile = ConnectionStore().get(profile_name)
+    if profile is None or not profile.user_id or item.owner_id != profile.user_id:
+        return []
+    return [update_from_project_action(profile_name, item, parent)]
+
+
 def restore_action(
     profile_name: str,
     item: ItemSummary,
@@ -1819,6 +1851,7 @@ class MapItem(QgsDataItem):
             *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
+            *update_actions(self._profile_name, self._item, parent),
         ]
 
 

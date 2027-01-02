@@ -570,6 +570,7 @@ class TestResultsContextMenu:
         fake.sharing_action = action("Sharing...")  # type: ignore[attr-defined]
         fake.usage_action = action("What uses this...")  # type: ignore[attr-defined]
         fake.restore_action = action("Restore to a time...")  # type: ignore[attr-defined]
+        fake.update_actions = lambda *_a: [SimpleNamespace(label="Update from QGIS project...")]  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "gratisgis_qgis.browser.items", fake)
         monkeypatch.setattr(mod, "QMenu", self._Menu)
         row = SimpleNamespace(data=lambda _r: {"id": "i1", "type": item_type, "title": "T"})
@@ -602,3 +603,4 @@ class TestResultsContextMenu:
     ) -> None:
         entries = self._run(mod, monkeypatch, "map")
         assert entries[0] == "Open in QGIS" and "Restore to a time..." not in entries
+        assert entries.index("What uses this...") < entries.index("Update from QGIS project...")
