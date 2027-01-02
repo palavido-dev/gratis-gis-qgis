@@ -26,8 +26,19 @@ def opened_title(title: str) -> str:
     return f'Opened "{title}"'
 
 
-def opened_text(added: int) -> str:
-    return f"{_layers(added)}. Styling and other portal settings stay in the portal."
+def _listed(names: list[str]) -> str:
+    if len(names) > 1:
+        return ", ".join(names[:-1]) + " and " + names[-1]
+    return names[0]
+
+
+def opened_text(added: int, left_in_portal: list[str] | None = None) -> str:
+    """The open notice, naming only what this map really had that stays behind."""
+    if not left_in_portal:
+        return f"{_layers(added)}."
+    text = _listed(left_in_portal)
+    verb = "stays" if len(left_in_portal) == 1 and left_in_portal[0].startswith("a ") else "stay"
+    return f"{_layers(added)}. {text[0].upper()}{text[1:]} {verb} in the portal."
 
 
 def not_opened_line(problems: int) -> str:

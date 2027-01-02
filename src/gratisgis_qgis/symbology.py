@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .log import get_logger
@@ -163,9 +163,19 @@ def _entry_for_geometry(
     )
 
 
+def _with_filter(entry: StyleEntry, layer_filter: str) -> StyleEntry:
+    """The entry limited to the portal layer's own filter."""
+    if not layer_filter:
+        return entry
+    inner = f"({layer_filter})"
+    combined = f"{inner} AND ({entry.filter})" if entry.filter else inner
+    return replace(entry, filter=combined)
+
+
 def tile_style_entries(
     style: Mapping[str, Any] | None,
     renderer: Mapping[str, Any] | None,
+    layer_filter: str = "",
 ) -> list[StyleEntry]:
     """The full style list for one portal layer, base entries last.
 
@@ -236,13 +246,46 @@ def tile_style_entries(
                         )
                     )
 
+    if kind == "time-bins" and isinstance(renderer, dict):
+        field = str(renderer.get("field") or "")
+        bounds = renderer.get("boundaries")
+        bins = renderer.get("bins")
+        if (
+            field
+            and isinstance(bounds, list)
+            and isinstance(bins, list)
+            and len(bins) == len(bounds) + 1
+        ):
+            quoted = _quote_field(field)
+            for index, entry in enumerate(bins):
+                color = parse_color(entry.get("color")) if isinstance(entry, dict) else None
+                if color is None:
+                    continue
+                if index == 0:
+                    expr = f"{quoted} < {_quote_value(str(bounds[0]))}"
+                elif index == len(bounds):
+                    expr = f"{quoted} >= {_quote_value(str(bounds[-1]))}"
+                else:
+                    expr = (
+                        f"{quoted} >= {_quote_value(str(bounds[index - 1]))} AND "
+                        f"{quoted} < {_quote_value(str(bounds[index]))}"
+                    )
+                label = str(entry.get("label") or "") or f"bin {index + 1}"
+                for geometry in ("polygon", "line", "point"):
+                    entries.append(
+                        _entry_for_geometry(
+                            geometry, blocks,
+                            label=label, filter_expr=expr, override=color,
+                        )
+                    )
+
     for geometry in ("polygon", "line", "point"):
         entries.append(
             _entry_for_geometry(
                 geometry, blocks, label="", filter_expr="", override=None
             )
         )
-    return entries
+    return [_with_filter(e, layer_filter) for e in entries]
 
 
 def _number(value: Any, fallback: float) -> float:
@@ -261,6 +304,7 @@ def apply_portal_style(
     layer: Any,
     style: Mapping[str, Any] | None,
     renderer: Mapping[str, Any] | None,
+    layer_filter: str = "",
 ) -> bool:
     """Apply a portal layer's look to a QGIS layer.
 
@@ -341,7 +385,7 @@ def apply_portal_style(
                     first.setStrokeColor(qcolor(entry.stroke))
         return symbol
 
-    entries = tile_style_entries(style, renderer)
+    entries = tile_style_entries(style, renderer, layer_filter)
 
     if is_vector:
         # Only the entries for this layer's actual geometry apply; a

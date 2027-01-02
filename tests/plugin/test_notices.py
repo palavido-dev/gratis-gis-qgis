@@ -22,8 +22,8 @@ def test_published_words() -> None:
 
 def test_opened_words() -> None:
     assert opened_title("Water network") == 'Opened "Water network"'
-    assert opened_text(4) == "4 layers. Styling and other portal settings stay in the portal."
-    assert opened_text(1).startswith("1 layer. ")
+    assert opened_text(4) == "4 layers."
+    assert opened_text(1, ["labels", "pop-ups"]) == "1 layer. Labels and pop-ups stay in the portal."
     assert not_opened_line(1) == "1 layer was not opened."
     assert not_opened_line(2) == "2 layers were not opened."
     assert opened_problem_heading("W", 3) == 'Opened "W" with 3 layers'

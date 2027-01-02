@@ -38,6 +38,12 @@ from .browser.uris import (
     vector_tile_uri,
 )
 from .log import get_logger
+from .open_look import (
+    effective_zoom_limits,
+    filter_expression,
+    gap_line,
+    not_converted,
+)
 from .publish.project_to_map import (
     MAX_ZOOM,
     MERCATOR_MAX_LAT,
@@ -66,6 +72,14 @@ class PlannedLayer:
     renderer: dict[str, Any] | None
     #: Name of the portal group this layer sits under, or "".
     group: str = ""
+    #: QGIS expression for the portal layer's filter, "" for none.
+    layer_filter: str = ""
+    #: QGIS scale limits (0 = none): hidden when zoomed out past
+    #: ``min_scale`` or in past ``max_scale``.
+    min_scale: float = 0.0
+    max_scale: float = 0.0
+    #: Names of portal settings QGIS does not take over.
+    left_in_portal: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -130,6 +144,21 @@ def plan_map_open(
                 entry.get("title") or "Group"
             )
 
+    view: tuple[float, float, float] | None = None
+    center = map_data.get("center")
+    zoom = map_data.get("zoom")
+    if (
+        isinstance(center, list)
+        and len(center) == 2
+        and all(isinstance(c, (int, float)) for c in center)
+        and isinstance(zoom, (int, float))
+    ):
+        lon, lat = float(center[0]), float(center[1])
+        view = (lon, lat, scale_for_zoom(float(zoom), lat))
+
+    latitude = view[1] if view is not None else 0.0
+    by_id = {str(e.get("id") or ""): e for e in layers_in if isinstance(e, dict)}
+
     planned: list[PlannedLayer] = []
     skipped: list[SkippedMapLayer] = []
     for entry in layers_in:
@@ -153,6 +182,8 @@ def plan_map_open(
         if isinstance(outcome, SkippedMapLayer):
             skipped.append(outcome)
         elif outcome is not None:
+            expression, filter_ok = filter_expression(entry.get("filter"))
+            min_zoom, max_zoom = effective_zoom_limits(entry, by_id)
             planned.append(
                 PlannedLayer(
                     title=outcome.title,
@@ -163,22 +194,20 @@ def plan_map_open(
                     style=outcome.style,
                     renderer=outcome.renderer,
                     group=group,
+                    layer_filter=expression,
+                    min_scale=(
+                        scale_for_zoom(min_zoom, latitude)
+                        if min_zoom is not None and min_zoom > 0 else 0.0
+                    ),
+                    max_scale=(
+                        scale_for_zoom(max_zoom, latitude)
+                        if max_zoom is not None and max_zoom < MAX_ZOOM else 0.0
+                    ),
+                    left_in_portal=tuple(not_converted(entry, filter_ok=filter_ok)),
                 )
             )
 
     basemap = _plan_basemap(map_data, referenced)
-
-    view: tuple[float, float, float] | None = None
-    center = map_data.get("center")
-    zoom = map_data.get("zoom")
-    if (
-        isinstance(center, list)
-        and len(center) == 2
-        and all(isinstance(c, (int, float)) for c in center)
-        and isinstance(zoom, (int, float))
-    ):
-        lon, lat = float(center[0]), float(center[1])
-        view = (lon, lat, scale_for_zoom(float(zoom), lat))
 
     return MapOpenPlan(
         title=map_title, layers=planned, skipped=skipped, view=view,
@@ -445,6 +474,25 @@ def _bbox_of(item: Mapping[str, Any]) -> tuple[float, float, float, float] | Non
 # -----------------------------------------------------------
 
 
+def left_in_portal_names(plan: MapOpenPlan) -> list[str]:
+    """Distinct names of what the map's layers have that QGIS left out."""
+    seen: list[str] = []
+    for layer in plan.layers:
+        for name in layer.left_in_portal:
+            if name not in seen:
+                seen.append(name)
+    return seen
+
+
+def left_in_portal_lines(plan: MapOpenPlan) -> list[str]:
+    """One line per layer that has something QGIS left out."""
+    return [
+        gap_line(layer.title, list(layer.left_in_portal))
+        for layer in plan.layers
+        if layer.left_in_portal
+    ]
+
+
 def open_map_in_project(plan: MapOpenPlan, iface: Any) -> tuple[int, list[str]]:
     """Build the plan's layers into the current project.
 
@@ -558,17 +606,27 @@ def _add_planned(
 
     Returns the (possibly just created) top group.
     """
-    if planned.style or planned.renderer:
+    if planned.style or planned.renderer or planned.layer_filter:
         try:
             from .symbology import apply_portal_style
 
-            apply_portal_style(layer, planned.style, planned.renderer)
+            apply_portal_style(
+                layer, planned.style, planned.renderer,
+                layer_filter=planned.layer_filter,
+            )
         except Exception:
             _log.exception("style application failed for %s", planned.title)
             problems.append(
                 f"{planned.title}: opened, but its portal styling could "
                 "not be applied."
             )
+    if planned.min_scale or planned.max_scale:
+        try:
+            layer.setMinimumScale(planned.min_scale)
+            layer.setMaximumScale(planned.max_scale)
+            layer.setScaleBasedVisibility(True)
+        except Exception:  # pragma: no cover - older API
+            _log.debug("no scale limits on %s", planned.title)
     try:
         layer.setOpacity(planned.opacity)
     except Exception:  # pragma: no cover - older API
@@ -678,14 +736,17 @@ def launch_open_map(profile: Any, item_id: str, title: str, iface: Any) -> None:
     def done(plan: MapOpenPlan) -> None:
         added, problems = open_map_in_project(plan, iface)
         if not problems:
-            show_notice(iface, opened_title(plan.title), opened_text(added))
+            show_notice(
+                iface, opened_title(plan.title),
+                opened_text(added, left_in_portal_names(plan)),
+            )
             return
         box = QMessageBox(iface.mainWindow() if iface else None)
         box.setWindowTitle("GratisGIS")
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(opened_problem_heading(plan.title, added))
         box.setInformativeText(not_opened_line(len(problems)))
-        box.setDetailedText("\n".join(problems))
+        box.setDetailedText("\n".join([*problems, *left_in_portal_lines(plan)]))
         box.exec()
 
     def failed(exc: BaseException) -> None:
