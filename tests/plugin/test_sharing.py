@@ -123,11 +123,14 @@ class TestEveryLeafOffersSharing:
         recorded: list[str] = []
 
         class _Action:
-            def __init__(self, text: str, _parent: Any) -> None:
-                recorded.append(text)
+            def __init__(self, text: Any, _parent: Any = None) -> None:
+                recorded.append(text if isinstance(text, str) else "")
                 self.triggered = type(
                     "S", (), {"connect": staticmethod(lambda _s: None)}
                 )()
+
+            def setSeparator(self, _on: bool) -> None:  # Qt API name
+                pass
 
         install_qgis_stub(
             monkeypatch,
@@ -168,6 +171,9 @@ class TestEveryLeafOffersSharing:
             leaf.actions(None)
             assert "Sharing..." in recorded, (
                 f"{type(leaf).__name__} offers no sharing action"
+            )
+            assert recorded.index("Open in portal") < recorded.index("Sharing..."), (
+                f"{type(leaf).__name__}: Open in portal comes first"
             )
 
 

@@ -11,6 +11,11 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Right-click actions on search results**, the same as in the Browser tree
+  and in the Pro add-in: Add to map (Open in QGIS for a map), Open in portal,
+  Sharing..., What uses this..., and Restore to a time... for data layers.
+  Browser items gain Open in portal too, and "Open map in QGIS" is now
+  "Open in QGIS".
 - **What uses this** now opens a proper window: the item name and type, a
   one-line summary, the items grouped as Maps, Data collections, Dashboards
   and Apps with who each is shared with and a link to open it in the portal,

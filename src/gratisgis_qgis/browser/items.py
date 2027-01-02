@@ -278,6 +278,36 @@ class ConnectionItem(QgsDataCollectionItem):
         ]
 
 
+def open_in_portal_action(profile_name: str, item: ItemSummary, parent: object) -> object:
+    """The "Open in portal" context-menu action: the item's page in the browser."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("Open in portal", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtCore import QUrl  # type: ignore[import-not-found]
+        from qgis.PyQt.QtGui import QDesktopServices  # type: ignore[import-not-found]
+
+        from ..usage import item_page_url
+
+        profile = ConnectionStore().get(profile_name)
+        if profile is None:
+            return
+        QDesktopServices.openUrl(QUrl(item_page_url(profile.portal_url, item.id)))
+
+    action.triggered.connect(launch)
+    return action
+
+
+def portal_actions(profile_name: str, item: ItemSummary, parent: object) -> list[object]:
+    """"Open in portal" and a separator, ahead of Sharing and What uses this."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    divider = QAction(parent)
+    divider.setSeparator(True)
+    return [open_in_portal_action(profile_name, item, parent), divider]
+
+
 def sharing_action(
     profile_name: str, item: ItemSummary, parent: object
 ) -> object:
@@ -964,6 +994,7 @@ class DataLayerItem(QgsDataCollectionItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile.name, self._item, parent),
             sharing_action(self._profile.name, self._item, parent),
             usage_action(self._profile.name, self._item, parent),
             restore_action(self._profile.name, self._item, None, parent),
@@ -1357,6 +1388,7 @@ class TileLayerItem(QgsLayerItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
@@ -1473,6 +1505,7 @@ class BasemapItem(QgsLayerItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
@@ -1535,6 +1568,7 @@ class ServiceItem(QgsDataCollectionItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile.name, self._item, parent),
             sharing_action(self._profile.name, self._item, parent),
             usage_action(self._profile.name, self._item, parent),
         ]
@@ -1721,6 +1755,7 @@ class GenericItem(QgsDataItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
@@ -1777,10 +1812,11 @@ class MapItem(QgsDataItem):
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
 
-        action = QAction("Open map in QGIS", parent)
+        action = QAction("Open in QGIS", parent)
         action.triggered.connect(lambda _checked=False: self._launch())
         return [
             action,
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
