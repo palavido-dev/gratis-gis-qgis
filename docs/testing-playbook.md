@@ -425,6 +425,14 @@ catalog.
     portal where you are in hundreds of groups: the window stays quick, and
     sharing a map with a group asks first if its layers are not shared with
     that group.
+13. **Publish report.** Publish a map where a layer has a label expression or
+    rule-based labels: the report says how many layers need a look, and
+    **Save report** writes a text file. With nothing to report, the quiet
+    "Published" notice is unchanged.
+14. **Open a portal map with a filter, zoom limits and a date-range color.**
+    In QGIS, open it: the layer's filter limits what draws (the portal map
+    is not changed), zoom limits become scale limits, and the notice lists
+    only what stays in the portal.
 
 The full step-by-step sheet for 2 to 9 is in the project plan folder
 (plan/qgis/parity-test-sheet.md).
