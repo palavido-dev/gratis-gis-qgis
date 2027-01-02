@@ -48,6 +48,18 @@ ClosedLayers = dict[str, list[tuple[str, str]]]
 """Group id -> [(layer item id, layer title)] the group cannot open."""
 
 
+def map_layer_item_ids(data: Any) -> list[str]:
+    """Portal items a map's own layer list draws from."""
+    out: list[str] = []
+    layers = data.get("layers") if isinstance(data, dict) else None
+    for layer in layers if isinstance(layers, list) else []:
+        source = layer.get("source") if isinstance(layer, dict) else None
+        item_id = source.get("itemId") if isinstance(source, dict) else None
+        if isinstance(item_id, str) and item_id:
+            out.append(item_id)
+    return out
+
+
 def closed_layers_for_groups(
     client: Any, layer_item_ids: Iterable[str], group_ids: Iterable[str]
 ) -> ClosedLayers:
@@ -138,6 +150,15 @@ def check_failed_text(group_names: list[str], why: str) -> str:
     return (
         f"Could not check whether {who} can open the layers already on the portal "
         f"({why.rstrip('.')}), so nothing was published."
+    )
+
+
+def sharing_check_failed_text(group_names: list[str], why: str) -> str:
+    """The Sharing window could not check the map's layers, so it saved nothing."""
+    who = ", ".join(group_names) or "the groups"
+    return (
+        f"Could not check whether {who} can open the layers of this map "
+        f"({why.rstrip('.')}), so nothing was changed."
     )
 
 

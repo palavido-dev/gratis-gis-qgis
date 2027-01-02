@@ -97,6 +97,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **Sharing a map with a group checks its layers**, like the Pro add-in. If the
+  group cannot open some of the map's layers you are asked "Share 2 layers with
+  Randolph?" (Share layers / Don't share), and layers you cannot open yourself
+  are reported as "Not done". If the check cannot be made, nothing is saved.
 - **The Sharing window** is rebuilt like the Pro add-in's: Who can see it, then
   only the groups that already have access (with Can view or Can edit data and
   Remove), then a search box to add a group. It copes with hundreds of groups,

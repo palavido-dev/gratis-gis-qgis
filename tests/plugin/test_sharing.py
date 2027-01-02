@@ -268,6 +268,7 @@ class TestGroupsWithoutABox:
         dlg._item_id = "i"
         dlg._current = "private"
         dlg._groups = model
+        dlg._item_type = "data_layer"
         dlg._chosen = lambda: "org"
         dlg.accept = lambda: None
         dlg._on_save()
@@ -292,6 +293,66 @@ class TestGroupsWithoutABox:
         model.remove("a")
         model.add("c")
         assert self._save(sharing_mod, monkeypatch, model) == ["update", "share c", "unshare a"]
+
+
+class TestSharingAMapChecksItsLayers:
+    def _run(self, sharing_mod: Any, monkeypatch: Any, answer: bool, closed: dict[str, Any]) -> tuple[list[str], list[str]]:
+        calls: list[str] = []
+        shown: list[str] = []
+        items = SimpleNamespace(
+            get_raw=lambda _i: {"data": {"layers": [{"source": {"itemId": "L1"}}]}},
+            update=lambda *a, **k: calls.append("update"),
+            share_with_group=lambda i, g: calls.append(f"share {i} {g}"),
+            unshare_with_group=lambda i, g: calls.append(f"unshare {g}"),
+        )
+        monkeypatch.setattr(sharing_mod, "get_client", lambda _p: SimpleNamespace(items=items))
+        monkeypatch.setattr(
+            sharing_mod, "run_in_task", lambda _d, fn, ok, _e, **_k: ok(fn(None))
+        )
+        monkeypatch.setattr(sharing_mod, "refresh_browser_tree", lambda: None)
+        monkeypatch.setattr(sharing_mod, "closed_layers_for_groups", lambda *_a: closed)
+        monkeypatch.setattr(
+            sharing_mod, "ask_share_layers", lambda _p, g, titles: (shown.append(f"{g}: {titles}"), answer)[1]
+        )
+        def warn(*a: Any) -> None:
+            shown.append("WARN " + a[2])
+
+        monkeypatch.setattr(sharing_mod, "QMessageBox", SimpleNamespace(warning=warn))
+        dlg = sharing_mod.SharingDialog.__new__(sharing_mod.SharingDialog)
+        dlg._profile = object()
+        dlg._item_id = "map1"
+        dlg._current = "private"
+        dlg._item_type = "map"
+        dlg._groups = sharing_mod.GroupShareModel([("g", "Randolph")], {})
+        dlg._groups.add("g")
+        dlg._chosen = lambda: "private"
+        dlg.accept = lambda: None
+        dlg._on_save()
+        return calls, shown
+
+    def test_yes_shares_the_closed_layer_too(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        calls, shown = self._run(sharing_mod, monkeypatch, True, {"g": [("L1", "Parks")]})
+        assert shown == ["Randolph: ['Parks']"]
+        assert calls == ["share map1 g", "share L1 g"]
+
+    def test_no_leaves_the_layer_alone_but_still_shares_the_map(
+        self, sharing_mod: Any, monkeypatch: Any
+    ) -> None:
+        calls, _shown = self._run(sharing_mod, monkeypatch, False, {"g": [("L1", "Parks")]})
+        assert calls == ["share map1 g"]
+
+    def test_nothing_closed_asks_nothing(self, sharing_mod: Any, monkeypatch: Any) -> None:
+        calls, shown = self._run(sharing_mod, monkeypatch, True, {})
+        assert shown == [] and calls == ["share map1 g"]
+
+    def test_a_layer_the_person_cannot_see_is_warned_about_not_asked(
+        self, sharing_mod: Any, monkeypatch: Any
+    ) -> None:
+        calls, shown = self._run(
+            sharing_mod, monkeypatch, True, {"g": [("L1", "a layer you cannot open yourself")]}
+        )
+        assert calls == ["share map1 g"]
+        assert len(shown) == 1 and shown[0].startswith("WARN Not done: People in Randolph")
 
 
 class TestCloseWithUnsavedChanges:

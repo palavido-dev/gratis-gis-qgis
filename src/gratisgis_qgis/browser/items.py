@@ -344,8 +344,12 @@ def sharing_action(
             if profile.user_id:
                 # GET /groups also lists org and public groups the person is
                 # not in; only their own are offered, as in Publish map.
-                mine = client.groups.my_group_ids(profile.user_id)
-                groups = [g for g in groups if g.id in mine]
+                try:
+                    mine = client.groups.my_group_ids(profile.user_id)
+                    groups = [g for g in groups if g.id in mine]
+                except Exception as exc:
+                    # Better the whole list than a window that will not open.
+                    _log.warning("sharing: could not read my groups", exc_info=exc)
             return (groups, client.items.group_shares(item.id))
 
         def done(result: tuple[list, dict[str, str]]) -> None:
@@ -358,6 +362,7 @@ def sharing_action(
                 parent_widget,
                 groups=[(g.id, g.name) for g in groups],
                 shared_groups=shared,
+                item_type=item.type,
             ).exec()
 
         def failed(exc: BaseException) -> None:
