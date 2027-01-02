@@ -24,7 +24,7 @@ def sharing_mod(monkeypatch: pytest.MonkeyPatch) -> Any:
             "qgis.PyQt.QtWidgets": {
                 name: type(name, (), {})
                 for name in (
-                    "QDialog", "QDialogButtonBox", "QFrame", "QHBoxLayout", "QLabel", "QLineEdit",
+                    "QCheckBox", "QDialog", "QDialogButtonBox", "QFrame", "QHBoxLayout", "QLabel", "QLineEdit",
                     "QListWidget", "QMessageBox", "QPushButton", "QRadioButton", "QScrollArea",
                     "QVBoxLayout", "QWidget",
                 )
@@ -311,9 +311,11 @@ class TestSharingAMapChecksItsLayers:
         )
         monkeypatch.setattr(sharing_mod, "refresh_browser_tree", lambda: None)
         monkeypatch.setattr(sharing_mod, "closed_layers_for_groups", lambda *_a: closed)
-        monkeypatch.setattr(
-            sharing_mod, "ask_share_layers", lambda _p, g, titles: (shown.append(f"{g}: {titles}"), answer)[1]
-        )
+        def ask(_p: Any, group: str, titles: list[str]) -> bool:
+            shown.append(f"{group}: {titles}")
+            return answer
+
+        monkeypatch.setattr(sharing_mod, "ask_share_layers", ask)
         def warn(*a: Any) -> None:
             shown.append("WARN " + a[2])
 
