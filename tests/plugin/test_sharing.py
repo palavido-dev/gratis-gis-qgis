@@ -24,7 +24,7 @@ def sharing_mod(monkeypatch: pytest.MonkeyPatch) -> Any:
             "qgis.PyQt.QtWidgets": {
                 name: type(name, (), {})
                 for name in (
-                    "QCheckBox", "QDialog", "QDialogButtonBox", "QLabel",
+                    "QCheckBox", "QScrollArea", "QLineEdit", "QDialog", "QDialogButtonBox", "QLabel",
                     "QMessageBox", "QRadioButton", "QVBoxLayout", "QWidget",
                 )
             },

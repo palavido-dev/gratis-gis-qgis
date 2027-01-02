@@ -23,6 +23,7 @@ from tests.plugin.conftest import install_qgis_stub
 _WIDGET_NAMES = [
     "QApplication",
     "QCheckBox",
+    "QScrollArea",
     "QComboBox",
     "QDialog",
     "QDialogButtonBox",

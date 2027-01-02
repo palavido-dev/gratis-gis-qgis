@@ -28,7 +28,7 @@ from tests.plugin.conftest import install_qgis_stub
 # being imported shows up as an unused stub instead of hiding among
 # spares.
 _WIDGETS = [
-    "QCheckBox", "QComboBox", "QDialog", "QDialogButtonBox", "QFormLayout",
+    "QCheckBox", "QScrollArea", "QComboBox", "QDialog", "QDialogButtonBox", "QFormLayout",
     "QHBoxLayout", "QLabel", "QLineEdit", "QListWidget",
     "QListWidgetItem", "QMessageBox", "QPlainTextEdit", "QPushButton",
     "QVBoxLayout", "QWidget",

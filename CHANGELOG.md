@@ -80,6 +80,9 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **Many groups are easy to handle.** The Sharing window and the publish
+  dialogs show the groups in a scrolling list with a "Find a group" box once
+  there are more than eight. Searching never changes what is ticked.
 - **Shared uses the portal's own list.** The Shared folder showed every
   organization item you do not own. It now shows what people actually shared
   with you, directly or through a group, including items that are otherwise

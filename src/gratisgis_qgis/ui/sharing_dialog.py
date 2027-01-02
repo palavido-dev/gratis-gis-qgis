@@ -28,6 +28,7 @@ from ..log import get_logger
 from ..portal import get_client
 from ..settings import ConnectionProfile
 from ..tasks import format_error, run_in_task
+from .group_picker import add_group_checks
 
 _log = get_logger(__name__)
 
@@ -147,11 +148,7 @@ class SharingDialog(QDialog):
         self._group_boxes: list[tuple[str, QCheckBox]] = []
         if groups:
             layout.addWidget(QLabel("Also share with these groups:"))
-            for group_id, group_name in groups:
-                box = QCheckBox(group_name)
-                box.setChecked(group_id in self._initial_groups)
-                layout.addWidget(box)
-                self._group_boxes.append((group_id, box))
+            add_group_checks(layout, groups, self._initial_groups, self._group_boxes)
             note = QLabel(
                 "Groups get view access. Finer permissions and "
                 "geographic limits are managed in the portal."
