@@ -338,11 +338,11 @@ def sharing_action(
         # Groups and current shares come from the portal, so they are
         # fetched on a worker before the dialog opens; the dialog
         # itself never talks to the network except on Save.
-        def fetch(_handle: object) -> tuple[list, list[str]]:
+        def fetch(_handle: object) -> tuple[list, dict[str, str]]:
             client = get_client(profile)
-            return (client.groups.list(), client.items.list_group_shares(item.id))
+            return (client.groups.list(), client.items.group_shares(item.id))
 
-        def done(result: tuple[list, list[str]]) -> None:
+        def done(result: tuple[list, dict[str, str]]) -> None:
             groups, shared = result
             SharingDialog(
                 profile,
@@ -351,7 +351,7 @@ def sharing_action(
                 item.access or "private",
                 parent_widget,
                 groups=[(g.id, g.name) for g in groups],
-                shared_group_ids=shared,
+                shared_groups=shared,
             ).exec()
 
         def failed(exc: BaseException) -> None:

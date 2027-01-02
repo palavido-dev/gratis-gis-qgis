@@ -206,26 +206,29 @@ class ItemsEndpoint:
         body = self._http.request_json("GET", f"/items/{quote(item_id, safe='')}/dependencies")
         return [r for r in body if isinstance(r, dict)] if isinstance(body, list) else []
 
-    def list_group_shares(self, item_id: str) -> builtins.list[str]:
-        """Group ids this item is currently shared with.
+    def group_shares(self, item_id: str) -> dict[str, str]:
+        """Groups this item is shared with, as ``{group id: permission}``.
 
         Read off the full item payload, which carries every share row;
-        user-principal shares are filtered out here because the plugin
-        surface (today) manages group shares only.
+        user-principal shares are left out because the plugin surface
+        (today) manages group shares only. Permission is the portal's
+        word: ``view``, ``edit`` or ``admin`` ("" when it sent none).
         """
         body = self._http.request_json("GET", f"/items/{item_id}")
         payload = body if isinstance(body, dict) else {}
         shares = payload.get("shares")
-        out: builtins.list[str] = []
+        out: dict[str, str] = {}
         for share in shares if isinstance(shares, list) else []:
-            if not isinstance(share, dict):
-                continue
-            if share.get("principalType") != "group":
+            if not isinstance(share, dict) or share.get("principalType") != "group":
                 continue
             principal = str(share.get("principalId") or "")
             if principal and principal not in out:
-                out.append(principal)
+                out[principal] = str(share.get("permission") or "")
         return out
+
+    def list_group_shares(self, item_id: str) -> builtins.list[str]:
+        """Group ids this item is currently shared with."""
+        return builtins.list(self.group_shares(item_id))
 
     def share_with_group(
         self, item_id: str, group_id: str, *, permission: str | None = None
