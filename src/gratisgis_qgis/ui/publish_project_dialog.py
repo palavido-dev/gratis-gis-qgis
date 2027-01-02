@@ -101,6 +101,7 @@ class PublishProjectDialog(QDialog):
         # off the widgets at publish time so the choice survives the
         # list being rebuilt, which happens on every index refresh.
         self._excluded_layer_ids: set[str] = set()
+        self._left_out = 0
         self._busy = False
         # Set on reject: task completions landing after the user
         # dismissed the dialog must not pop message boxes or keep
@@ -350,14 +351,9 @@ class PublishProjectDialog(QDialog):
         self._bulk_add_button.setEnabled(bulk_ready and not self._busy)
         self._bulk_add_button.setVisible(skipped_with_actions > 0)
 
-        self._summary_label.setText(
-            publish_summary(
-                len(result.data.get("layers", [])),
-                basemap=bool(result.data.get("basemap")),
-                unticked=len(self._excluded_layer_ids),
-                not_on_portal=len(result.skipped),
-            )
-        )
+        # Counted from what will be published (unticked layers removed),
+        # the same way as after a tick, so both paths read alike.
+        self._refresh_summary()
         # Publish stays enabled even when 0 layers map -- an empty
         # map is a legitimate starting point. The skipped list
         # already tells the user which canvas layers won't carry
@@ -397,6 +393,9 @@ class PublishProjectDialog(QDialog):
             ],
             viewport=snapshot.viewport,
         )
+        # Only ids still in the project count: a removed layer's id can
+        # stay in the set.
+        self._left_out = len(snapshot.layers) - len(kept.layers)
         return translate(kept, portal_index=self._index)
 
     def _refresh_summary(self) -> None:
@@ -406,7 +405,7 @@ class PublishProjectDialog(QDialog):
             publish_summary(
                 len(result.data.get("layers", [])),
                 basemap=bool(result.data.get("basemap")),
-                unticked=len(self._excluded_layer_ids),
+                unticked=self._left_out,
                 not_on_portal=len(result.skipped),
             )
         )
