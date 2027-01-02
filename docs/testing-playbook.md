@@ -12,7 +12,7 @@ Everything here targets the public demo at https://demo.gratisgis.org.
 ## Before you start
 
 1. **Check the version.** `Plugins > Manage and Install Plugins >
-   Installed`, find GratisGIS. It should read **1.0.8**.
+   Installed`, find GratisGIS. It should read **1.1.0**.
 2. **Check you are signed in.** `Plugins > GratisGIS > Manage GratisGIS
    connections...`. The row should show the portal and a signed-in
    state. If anything later fails with "Your session has expired",
@@ -364,6 +364,78 @@ What to record either way:
 
 Either way I want to know whether a master-password prompt appeared,
 how many times, and whether the layers drew.
+
+---
+
+## Release checks for 1.1.0 (new features, no earlier test covers them)
+
+Run these once on the release candidate, before the plugin goes to the
+catalog.
+
+1. **Publish (labels, scale range, camera).** Publish a project that has a
+   layer with simple field labels turned on and a layer with a visibility
+   scale range (and a label scale range). Open the published map in the
+   portal and confirm the camera is where QGIS showed it (not the world
+   view), the labels appear, the layer only draws inside its scale range,
+   and the sharing choices read Private, Your organization and Public.
+2. **Browse by group.** In the Browser panel, open a connection's **Groups**
+   folder. It should list only the groups you belong to, and each group
+   should list the layers, maps and basemaps shared with it, in the usual
+   type folders. Add one layer from a group to the canvas.
+3. **Only mine.** In the search panel tick **Only mine**: only items you own
+   remain. Untick it and the others return. Sign out of another
+   connection and confirm its old results are gone.
+4. **Long folders.** Open a folder or search with more than 200 items: all
+   of them list, and a folder that is still cut short says so on its last
+   row.
+5. **Restore to a time.** Right-click a portal data layer and choose
+   **Restore to a time...**. With restore switched on in the portal and
+   your account allowed, the portal's restore page for that layer opens.
+   With it off, or with an account that may not restore, the plugin says
+   so instead of opening anything.
+
+6. **What uses this.** Right-click a data layer, map, tile layer, basemap or
+   service and choose **What uses this...**. A map also names the data
+   collections that follow it (an editor sees that line, a viewer does not).
+7. **Publish to a group.** Needs portal 2.7.0 or later. In the publish layer
+   dialog tick a group and publish: the item appears in the group. Untick
+   everything: nothing is shared. In Publish map choose Private and tick a
+   group: if a layer is private and not shared with that group you are
+   asked first (default No). Try Your organization with a private layer:
+   a "Not done" line explains why.
+8. **Update a map.** Publish map, **Update an existing map instead...**, pick
+   a map you own. Restyle a layer and add a new one: the portal map keeps
+   its old styling and pop-ups and the new layer is on top. Removing a
+   layer that has a field mark, or updating a map that data collections
+   follow, asks first (default No). Edit the map on the portal between
+   opening the dialog and pressing Update: nothing is written and it says
+   so.
+9. **Sharing... keeps what it could not see.** On an item shared with a group
+   you are not in, open Sharing... and save: that share is still there.
+   Re-sharing with a group that had edit permission keeps edit.
+
+10. **Right-click actions and Open in portal.** Right-click an item in the
+    Browser tree and in the search results: the same actions appear in both,
+    including **Open in portal**.
+11. **Update map preview.** In Publish map, **Update an existing map instead...**
+    shows what it will do before anything is written; **Update from QGIS
+    project** does the update. Nothing is written if you cancel at the
+    preview.
+12. **Sharing window with many groups.** Open **Sharing...** on an item in a
+    portal where you are in hundreds of groups: the window stays quick, and
+    sharing a map with a group asks first if its layers are not shared with
+    that group.
+13. **Publish report.** Publish a map where a layer has a label expression or
+    rule-based labels: the report says how many layers need a look, and
+    **Save report** writes a text file. With nothing to report, the quiet
+    "Published" notice is unchanged.
+14. **Open a portal map with a filter, zoom limits and a date-range color.**
+    In QGIS, open it: the layer's filter limits what draws (the portal map
+    is not changed), zoom limits become scale limits, and the notice lists
+    only what stays in the portal.
+
+The full step-by-step sheet for 2 to 9 is in the project plan folder
+(plan/qgis/parity-test-sheet.md).
 
 ---
 

@@ -9,6 +9,8 @@ for the client library; the QGIS plugin uses its own version line in
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
 ### Added
 
 - **The Publish report says how the looks came across.** When a map is
@@ -74,9 +76,38 @@ for the client library; the QGIS plugin uses its own version line in
   layers) and choose Restore to a time... to open the portal's restore page
   for that layer. The plugin first checks that you may, and that the portal
   has it switched on, and says so if not.
+- **Sync offers to put back a portal id that was cleared.** Blanking a
+  row's `_portal_id` (the field calculator, Refactor fields, a paste)
+  made Sync delete the portal feature and create it again, losing its
+  id, photos and related records. When a row with no id has exactly the
+  same shape as a feature the sync would delete, Sync now asks before
+  sending, and puts the original id back if you say yes. It only offers
+  when the match is one to one; two identical shapes are never guessed.
+- **Sync records what it sent, so a peer's edit is no longer hidden.**
+  After a sync the baseline is built from the rows that were sent and the
+  stamp in each write's own reply, not from a fresh download. A teammate's
+  edit that landed between your write and the old download used to be
+  recorded as already known and never flagged; now it shows up as a
+  conflict on the next sync.
+- **A conflict can be settled with "Use theirs".** The conflict dialog now
+  offers Overwrite with mine, Use theirs (discard my change) and Skip for
+  now, send the rest. Use theirs replaces the whole row with the portal's
+  version, including columns you added, and leaves virtual and joined
+  columns alone. It refuses when two local rows share a conflicting portal
+  id, and the next sync shows no conflict for it.
 
 ### Fixed
 
+- **Sync opens on the layer you right-clicked.** A cloned layer used to
+  open with the live portal layer selected and say "Nothing to push"
+  until the Layer list was switched. If the right-clicked layer cannot be
+  synced (a shapefile, a layer from elsewhere), the dialog says so,
+  selects nothing and keeps Sync greyed until you pick a layer.
+- **"Sign in again" is shown only when the sign-in has really expired.**
+  A network failure or a sign-in service that is restarting no longer
+  tells you to sign in again (or shows "Token refresh failed: HTTP 400" on
+  every Browser folder); it says the portal could not be reached. A failed
+  refresh now writes the reason the sign-in service gave to the plugin log.
 - **Sharing with a group again no longer lowers an edit share to view.**
   Every group share was sent as "view", which replaced a group's existing
   edit permission. The plugin now leaves the permission out, so an
@@ -106,6 +137,16 @@ for the client library; the QGIS plugin uses its own version line in
   map in QGIS uses the same figure, so a map still lands where it was.
 - **Two layers with the same name no longer share a layer id** in a
   published map.
+- **Edits to rows with a date could not be synced.** A filled date or
+  date-and-time field (QDate, QDateTime) was sent as its Python repr,
+  "PyQt6.QtCore.QDateTime(2026, 12, 6, ...)", and the portal refused the
+  whole update with HTTP 400. Because an update sends every attribute,
+  this blocked any edit to such a row, even one that only changed a text
+  field. Dates now go out as ISO 8601, date-and-time values keep their
+  time zone (local time is sent with its UTC offset), and an empty Qt
+  date goes out as null. The attribute hash used to spot local edits is
+  unchanged, so existing clones don't read every dated row as edited
+  after the update.
 
 ### Changed
 
@@ -141,7 +182,6 @@ for the client library; the QGIS plugin uses its own version line in
   organization item you do not own. It now shows what people actually shared
   with you, directly or through a group, including items that are otherwise
   private. A portal too old to have the list keeps the old behaviour.
-
 - **A published map carries every layer setting block**, not only the
   source and symbols, and now also each layer's simple field labels and
   its visibility scale range (and label scale range). Label expressions,
@@ -152,41 +192,6 @@ for the client library; the QGIS plugin uses its own version line in
   tooltips and the Processing algorithms. The Publish dialogs no longer
   say "anyone with the link" for Public, which means anyone on the
   internet.
-
-### Added
-
-- **Sync offers to put back a portal id that was cleared.** Blanking a
-  row's `_portal_id` (the field calculator, Refactor fields, a paste)
-  made Sync delete the portal feature and create it again, losing its
-  id, photos and related records. When a row with no id has exactly the
-  same shape as a feature the sync would delete, Sync now asks before
-  sending, and puts the original id back if you say yes. It only offers
-  when the match is one to one; two identical shapes are never guessed.
-- **Sync records what it sent, so a peer's edit is no longer hidden.**
-  After a sync the baseline is built from the rows that were sent and the
-  stamp in each write's own reply, not from a fresh download. A teammate's
-  edit that landed between your write and the old download used to be
-  recorded as already known and never flagged; now it shows up as a
-  conflict on the next sync.
-- **A conflict can be settled with "Use theirs".** The conflict dialog now
-  offers Overwrite with mine, Use theirs (discard my change) and Skip for
-  now, send the rest. Use theirs replaces the whole row with the portal's
-  version, including columns you added, and leaves virtual and joined
-  columns alone. It refuses when two local rows share a conflicting portal
-  id, and the next sync shows no conflict for it.
-
-### Fixed
-
-- **Edits to rows with a date could not be synced.** A filled date or
-  date-and-time field (QDate, QDateTime) was sent as its Python repr,
-  "PyQt6.QtCore.QDateTime(2026, 12, 6, ...)", and the portal refused the
-  whole update with HTTP 400. Because an update sends every attribute,
-  this blocked any edit to such a row, even one that only changed a text
-  field. Dates now go out as ISO 8601, date-and-time values keep their
-  time zone (local time is sent with its UTC offset), and an empty Qt
-  date goes out as null. The attribute hash used to spot local edits is
-  unchanged, so existing clones don't read every dated row as edited
-  after the update.
 
 ## [1.0.8] - 2026-12-22
 
