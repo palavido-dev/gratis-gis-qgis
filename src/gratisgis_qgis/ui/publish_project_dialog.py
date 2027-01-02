@@ -40,6 +40,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
 from gratisgis_client.models.item import ItemSummary
 
 from ..log import get_logger
+from ..notices import published_text, published_title, show_notice
 from ..offline.clone import read_clone_source
 from ..portal import get_client
 from ..publish.group_share import (
@@ -801,12 +802,15 @@ class PublishProjectDialog(QDialog):
                 )
                 if t
             )
-            QMessageBox.information(
-                self,
-                "Published",
-                f"Map '{item.title}' created on the portal.\n\n"
-                f"Item id: {item.id}" + (f"\n\n{note}" if note else ""),
-            )
+            if note:
+                box = QMessageBox(self)
+                box.setWindowTitle("Publish report")
+                box.setTextFormat(Qt.TextFormat.PlainText)
+                box.setText(published_text(item.title))
+                box.setInformativeText(note)
+                box.exec()
+            else:
+                show_notice(self._iface, published_title(), published_text(item.title))
             self.accept()
 
         def failed(exc: BaseException) -> None:

@@ -97,6 +97,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **Quieter results.** Publishing a map and opening a portal map now say so in
+  the QGIS message bar ("Published: \"X\" is on the portal.", "Opened \"X\"")
+  and open a small window only when something needs a look: a "Not done"
+  line from Publish map, or layers that did not open.
 - **Sharing a map with a group checks its layers**, like the Pro add-in. If the
   group cannot open some of the map's layers you are asked "Share 2 layers with
   Randolph?" (Share layers / Don't share), and layers you cannot open yourself
