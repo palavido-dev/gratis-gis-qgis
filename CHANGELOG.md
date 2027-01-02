@@ -103,6 +103,11 @@ for the client library; the QGIS plugin uses its own version line in
   are reported as "Not done". If the check cannot be made, nothing is saved.
   Opening a map to your organization or the public names any of its layers
   those people still cannot open.
+- **Publish map is tidier.** The window is called Publish map. "Update existing
+  map..." now sits with Publish and Cancel instead of as a full-width bar,
+  "Add all to portal" sits beside the list it acts on, the list headings are
+  short, and the summary is one line ("3 layers will be in the map. 2 are not
+  on the portal.") instead of a line of coordinates.
 - **The Sharing window** is rebuilt like the Pro add-in's: Who can see it, then
   only the groups that already have access (with Can view or Can edit data and
   Remove), then a search box to add a group. It copes with hundreds of groups,
