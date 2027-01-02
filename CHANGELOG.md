@@ -17,13 +17,23 @@ for the client library; the QGIS plugin uses its own version line in
   the button is off when there is nothing new. One highlighted line appears
   when data collections follow the map and layers are being added. The
   separate yes or no question is gone. Maps also get "Update from QGIS
-  project..." in their right-click menu in the Browser.
+  project..." in their right-click menu, in the Browser and in search results.
+- **Right-click actions on search results**, the same as in the Browser tree
+  and in the Pro add-in: Add to map (Open in QGIS for a map), Open in portal,
+  Sharing..., What uses this..., and Restore to a time... for data layers.
+  Browser items gain Open in portal too, and "Open map in QGIS" is now
+  "Open in QGIS".
+- **What uses this** now opens a proper window: the item name and type, a
+  one-line summary, the items grouped as Maps, Data collections, Dashboards
+  and Apps with who can see each and a link to open it in the portal,
+  and one highlighted line when data collections follow a map. Same layout
+  and words as the ArcGIS Pro add-in.
 - **Update a map that is already on the portal.** In Publish map, choose
   "Update an existing map instead..." and pick one of your maps. Layers
   already on it keep their styling, pop-ups, labels and field marks; layers
   new to the project are added at the top without a field mark; nothing is
   taken out unless you tick it. Before writing, the portal is asked which
-  data collections follow the map (you are asked first if any do), and the
+  data collections follow the map (a highlighted line says so), and the
   write is refused if the map changed on the portal since it was read.
 - **What uses this.** Right-click a data layer, map, tile layer, basemap
   or service and choose "What uses this..." to see the items that use it.
@@ -87,6 +97,10 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- The question before opening a map's closed layers to a group is short now:
+  "Share 2 layers with Randolph?", one line naming the layers, the rest behind
+  Details, and buttons named for what they do: Share layers and Don't share.
+  Enter and Esc give Don't share.
 - **Many groups are easy to handle.** The Sharing window and the publish
   dialogs show the groups in a scrolling list with a "Find a group" box once
   there are more than eight. Searching never changes what is ticked.

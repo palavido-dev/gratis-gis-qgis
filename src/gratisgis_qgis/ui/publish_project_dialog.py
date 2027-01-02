@@ -44,7 +44,6 @@ from ..offline.clone import read_clone_source
 from ..portal import get_client
 from ..publish.group_share import (
     CANNOT_SEE,
-    already_on_portal_question,
     cannot_open_for_access_text,
     cannot_open_text,
     check_failed_text,
@@ -70,6 +69,7 @@ from ..publish.source import PUBLISHED_ITEM_PROPERTY, PUBLISHED_LAYER_PROPERTY
 from ..settings import ConnectionProfile, ConnectionStore
 from ..tasks import format_error, run_in_task
 from .group_picker import (
+    ask_share_layers,
     chosen_group_ids,
     fill_group_box,
     load_groups,
@@ -694,14 +694,7 @@ class PublishProjectDialog(QDialog):
                 # them: it is not asked about, only warned about.
                 askable = [(i, t) for i, t in layers if t != CANNOT_SEE]
                 if askable:
-                    answer = QMessageBox.question(
-                        self,
-                        "Layers the group cannot open",
-                        already_on_portal_question(name, [t for _i, t in askable]),
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                        QMessageBox.StandardButton.No,
-                    )
-                    if answer == QMessageBox.StandardButton.Yes:
+                    if ask_share_layers(self, name, [t for _i, t in askable]):
                         chosen[group] = askable
                     else:
                         unopened.append((group, [t for _i, t in askable]))

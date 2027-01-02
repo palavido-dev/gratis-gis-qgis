@@ -123,11 +123,14 @@ class TestEveryLeafOffersSharing:
         recorded: list[str] = []
 
         class _Action:
-            def __init__(self, text: str, _parent: Any) -> None:
-                recorded.append(text)
+            def __init__(self, text: Any, _parent: Any = None) -> None:
+                recorded.append(text if isinstance(text, str) else "")
                 self.triggered = type(
                     "S", (), {"connect": staticmethod(lambda _s: None)}
                 )()
+
+            def setSeparator(self, _on: bool) -> None:  # Qt API name
+                pass
 
         install_qgis_stub(
             monkeypatch,
@@ -178,7 +181,9 @@ class TestEveryLeafOffersSharing:
             assert ("Update from QGIS project..." in recorded) == isinstance(
                 leaf, items_mod.MapItem
             )
-
+            assert recorded.index("Open in portal") < recorded.index("Sharing..."), (
+                f"{type(leaf).__name__}: Open in portal comes first"
+            )
 
     def test_update_from_project_is_for_the_maps_owner_only(
         self, monkeypatch: pytest.MonkeyPatch, profile_factory: ProfileFactory

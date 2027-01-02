@@ -131,3 +131,28 @@ def load_groups(profile: Any, on_groups: Any) -> None:
         lambda _exc: on_groups([]),
         cancelable=False,
     )
+
+
+def ask_share_layers(parent: Any, group: str, titles: list[str]) -> bool:
+    """Ask before opening layers to a group. "Don't share" is the default
+    and what Esc gives."""
+    from qgis.PyQt.QtCore import Qt
+    from qgis.PyQt.QtWidgets import QMessageBox
+
+    from ..publish.group_share import closed_layers_question
+
+    q = closed_layers_question(group, titles)
+    box = QMessageBox(parent)
+    box.setWindowTitle("GratisGIS")
+    box.setIcon(QMessageBox.Icon.NoIcon)
+    # Group and layer names are written by other people: never markup.
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(q.heading)
+    box.setInformativeText(q.line)
+    box.setDetailedText(q.details)
+    share = box.addButton(q.share_label, QMessageBox.ButtonRole.AcceptRole)
+    skip = box.addButton(q.skip_label, QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(skip)
+    box.setEscapeButton(skip)
+    box.exec()
+    return box.clickedButton() is share
