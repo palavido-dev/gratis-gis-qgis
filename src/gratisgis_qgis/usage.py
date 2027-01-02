@@ -3,7 +3,7 @@
 
 Words follow the ArcGIS Pro add-in so a person using both reads the
 same thing. The portal only lists what the caller may open, which the
-message says when nothing is found.
+window says in a note.
 """
 from __future__ import annotations
 
@@ -76,42 +76,122 @@ def _sentence(text: str) -> str:
     return text.rstrip().rstrip(".") + "."
 
 
-def _collections_line(usage: Usage) -> str:
-    if usage.collections_hidden:
+# What the window shows. Words and order follow the ArcGIS Pro add-in.
+_KINDS: tuple[tuple[str, str], ...] = (
+    ("map", "Maps"),
+    ("data_collection", "Data collections"),
+    ("dashboard", "Dashboards"),
+    ("web_app", "Apps"),
+)
+_OTHER = "Other"
+_ACCESS = {"private": "Private", "org": "Your organization", "public": "Public"}
+_SINGULAR = {
+    "Maps": "map",
+    "Data collections": "data collection",
+    "Dashboards": "dashboard",
+    "Apps": "app",
+    "Other": "other item",
+}
+_PLURAL = {"Other": "other items"}
+NOT_LISTED_NOTE = "Items you can't open are not listed here."
+
+
+def _kind_heading(raw: object) -> str:
+    key = str(raw or "")
+    for kind, heading in _KINDS:
+        if key == kind:
+            return heading
+    return _OTHER
+
+
+def access_word(raw: object) -> str:
+    """The portal's own word for who can see an item."""
+    return _ACCESS.get(str(raw or ""), "")
+
+
+def updated_word(raw: object) -> str:
+    """``Dec 3, 2026`` from an ISO time, or "" when it is not one."""
+    text = str(raw or "")[:10]
+    try:
+        year, month, day = (int(x) for x in text.split("-"))
+        names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return f"{names[month - 1]} {day}, {year}"
+    except (ValueError, IndexError):
+        return ""
+
+
+def row_detail(row: dict[str, Any]) -> str:
+    """Second line of a row: "Your organization \u00b7 Updated Dec 3, 2026"."""
+    bits: list[str] = []
+    if who := access_word(row.get("access")):
+        bits.append(who)
+    if when := updated_word(row.get("updatedAt")):
+        bits.append(f"Updated {when}")
+    return " \u00b7 ".join(bits)
+
+
+def grouped_rows(usage: Usage) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Dependents by kind in the fixed order, each sorted by title."""
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for row in usage.dependents:
+        buckets.setdefault(_kind_heading(row.get("type")), []).append(row)
+    order = [h for _k, h in _KINDS] + [_OTHER]
+    return [
+        (h, sorted(buckets[h], key=lambda r: str(r.get("title") or "").lower()))
+        for h in order
+        if h in buckets
+    ]
+
+
+def _count_phrase(heading: str, n: int) -> str:
+    word = _SINGULAR[heading] if n == 1 else _PLURAL.get(heading, heading.lower())
+    return f"{n} {word}"
+
+
+def summary_line(usage: Usage) -> str:
+    """"Used by 2 maps and 1 data collection", "Nothing you can open uses this",
+    or "" when the lookup failed (the warning says so)."""
+    if usage.dependents_error is not None:
+        return ""
+    groups = grouped_rows(usage)
+    if not groups:
+        if usage.is_map and usage.collections_error is not None:
+            return ""
+        if usage.is_map and not usage.collections_hidden and usage.collection_count > 0:
+            return f"Used by {_count_phrase('Data collections', usage.collection_count)}"
+        return "Nothing you can open uses this"
+    parts = [_count_phrase(h, len(rows)) for h, rows in groups]
+    joined = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"Used by {joined}"
+
+
+def warning_line(usage: Usage) -> str:
+    """The one highlighted line, or "" when nothing needs attention."""
+    if usage.dependents_error is not None:
+        return _sentence(f"What uses this could not be checked ({usage.dependents_error})")
+    if not usage.is_map or usage.collections_hidden:
         return ""
     if usage.collections_error is not None:
         return _sentence(
-            f"Data collections that use this map could not be checked: {usage.collections_error}"
+            "Data collections that use this map could not be checked "
+            f"({usage.collections_error})"
         )
     n = usage.collection_count
     if n <= 0:
-        return "No data collection you can see follows this map."
-    titles = ", ".join(usage.collections)
-    noun = "data collection follows" if n == 1 else "data collections follow"
-    return (
-        f"{n} {noun} this map: {titles}. "
-        "Changes to its layers reach crews in the field."
-    )
+        return ""
+    lead = "1 data collection follows" if n == 1 else f"{n} data collections follow"
+    return f"{lead} this map. Changes to its layers reach crews in the field."
 
 
-def usage_text(title: str, usage: Usage) -> str:
-    """The message shown for one item."""
-    parts: list[str] = []
-    if usage.dependents_error is not None:
-        parts.append(
-            _sentence(f'What uses "{title}" could not be checked: {usage.dependents_error}')
-        )
-    elif usage.dependents:
-        rows = [
-            f"{_type_word(d.get('type'))}: "
-            f"{d.get('title') or d.get('id')}"
-            for d in sorted(usage.dependents, key=lambda d: str(d.get("title") or "").lower())
-        ]
-        parts.append(f'Used by ({len(rows)}):\n' + "\n".join(rows))
-    else:
-        parts.append(
-            f'No item you can open uses "{title}". Items you cannot open may still use it.'
-        )
-    if usage.is_map and (line := _collections_line(usage)):
-        parts.append(line)
-    return "\n\n".join(parts)
+def type_heading(item_type: str) -> str:
+    """Line under the item name: "Map", "Layer", "Data collection"."""
+    if item_type == "data_layer":
+        return "Layer"
+    return _type_word(item_type)
+
+
+def item_page_url(portal_url: str, item_id: str) -> str:
+    """The portal's page for one item."""
+    from urllib.parse import quote
+
+    return f"{portal_url.rstrip('/')}/items/{quote(item_id, safe='')}"
