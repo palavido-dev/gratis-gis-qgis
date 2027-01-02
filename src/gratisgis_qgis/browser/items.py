@@ -440,6 +440,15 @@ def update_from_project_action(profile_name: str, item: ItemSummary, parent: obj
     return action
 
 
+def update_actions(profile_name: str, item: ItemSummary, parent: object) -> list[object]:
+    """"Update from QGIS project..." only on a map the person owns, as
+    the Update map list does; a viewer's update would just fail."""
+    profile = ConnectionStore().get(profile_name)
+    if profile is None or not profile.user_id or item.owner_id != profile.user_id:
+        return []
+    return [update_from_project_action(profile_name, item, parent)]
+
+
 def restore_action(
     profile_name: str,
     item: ItemSummary,
@@ -1805,7 +1814,7 @@ class MapItem(QgsDataItem):
             action,
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
-            update_from_project_action(self._profile_name, self._item, parent),
+            *update_actions(self._profile_name, self._item, parent),
         ]
 
 

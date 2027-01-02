@@ -1333,9 +1333,12 @@ def launch_update_from_project(iface: Any, profile: Any, map_id: str, map_title:
 
     window = iface.mainWindow() if iface else None
 
+    # The snapshot reads the QGIS project, so it is taken here on the GUI
+    # thread; only the portal lookup and the pure translation run in the task.
+    snapshot = _build_snapshot(iface, title=map_title)
+
     def build(_handle: object) -> tuple[dict[str, Any], list[str]]:
         index = _fetch_portal_index(profile)
-        snapshot = _build_snapshot(iface, title=map_title)
         result = translate(snapshot, portal_index=index)
         left_out = [str(getattr(s, "name", None) or s) for s in result.skipped]
         return dict(result.data), left_out

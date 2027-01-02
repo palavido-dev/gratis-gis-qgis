@@ -146,7 +146,12 @@ class TestEveryLeafOffersSharing:
         )
         import gratisgis_qgis.browser.items as items_mod
 
-        profile = profile_factory()
+        profile = profile_factory(user_id="user-1")
+        monkeypatch.setattr(
+            items_mod,
+            "ConnectionStore",
+            lambda: SimpleNamespace(get=lambda _n: profile),
+        )
         monkeypatch.setattr(
             items_mod, "get_item", lambda _p, _i: {"data": {"format": "cog"}}
         )
@@ -173,6 +178,29 @@ class TestEveryLeafOffersSharing:
             assert ("Update from QGIS project..." in recorded) == isinstance(
                 leaf, items_mod.MapItem
             )
+
+
+    def test_update_from_project_is_for_the_maps_owner_only(
+        self, monkeypatch: pytest.MonkeyPatch, profile_factory: ProfileFactory
+    ) -> None:
+        install_qgis_stub(
+            monkeypatch,
+            {
+                "qgis.core": {},
+                "qgis.PyQt.QtCore": {"QSettings": type("QSettings", (), {})},
+                "qgis.PyQt.QtWidgets": {"QAction": lambda *_a: SimpleNamespace(triggered=SimpleNamespace(connect=lambda _f: None))},
+            },
+        )
+        import gratisgis_qgis.browser.items as items_mod
+
+        profile = profile_factory(user_id="user-1")
+        monkeypatch.setattr(
+            items_mod, "ConnectionStore", lambda: SimpleNamespace(get=lambda _n: profile)
+        )
+        mine = _summary(type="map", owner_id="user-1")
+        theirs = _summary(type="map", owner_id="someone-else")
+        assert len(items_mod.update_actions("p", mine, None)) == 1
+        assert items_mod.update_actions("p", theirs, None) == []
 
 
 class TestGroupShareDiff:
