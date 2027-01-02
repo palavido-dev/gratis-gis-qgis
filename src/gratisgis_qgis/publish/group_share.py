@@ -8,6 +8,7 @@ returned, not raised, and the dialogs say which groups did not take.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from gratisgis_client.errors import PortalError
@@ -45,6 +46,18 @@ CANNOT_SEE = "a layer you cannot open yourself"
 
 ClosedLayers = dict[str, list[tuple[str, str]]]
 """Group id -> [(layer item id, layer title)] the group cannot open."""
+
+
+def map_layer_item_ids(data: Any) -> list[str]:
+    """Portal items a map's own layer list draws from."""
+    out: list[str] = []
+    layers = data.get("layers") if isinstance(data, dict) else None
+    for layer in layers if isinstance(layers, list) else []:
+        source = layer.get("source") if isinstance(layer, dict) else None
+        item_id = source.get("itemId") if isinstance(source, dict) else None
+        if isinstance(item_id, str) and item_id:
+            out.append(item_id)
+    return out
 
 
 def closed_layers_for_groups(
@@ -98,17 +111,36 @@ def share_closed_layers(
     return list(refused.items())
 
 
-def already_on_portal_question(group: str, titles: list[str]) -> str:
-    """The yes/no box for layers already on the portal (Pro's words)."""
+@dataclass(frozen=True)
+class ShareQuestion:
+    """The question before opening a map's closed layers to a group."""
+
+    heading: str
+    line: str
+    details: str
+    share_label: str
+    skip_label: str = "Don't share"
+
+
+def closed_layers_question(group: str, titles: list[str]) -> ShareQuestion:
+    """Pro's words: a heading, one line, the rest behind Details."""
     shown = ", ".join(titles[:5]) + (f" and {len(titles) - 5} more" if len(titles) > 5 else "")
     if len(titles) == 1:
-        return (
-            f"People in {group} cannot open this layer that is already on the portal: {shown}.\n\n"
-            f"Share it with {group}? If you say No, it stays as it is and the group sees the map without it."
+        return ShareQuestion(
+            heading=f"Share this layer with {group}?",
+            line=f"People in {group} can't open it yet: {shown}.",
+            details=(
+                "If you don't share, it stays as it is and the group sees the map without it."
+            ),
+            share_label="Share layer",
         )
-    return (
-        f"People in {group} cannot open these layers that are already on the portal: {shown}.\n\n"
-        f"Share them with {group}? If you say No, they stay as they are and the group sees the map without them."
+    return ShareQuestion(
+        heading=f"Share {len(titles)} layers with {group}?",
+        line=f"People in {group} can't open them yet: {shown}.",
+        details=(
+            "If you don't share, they stay as they are and the group sees the map without them."
+        ),
+        share_label="Share layers",
     )
 
 
@@ -118,6 +150,15 @@ def check_failed_text(group_names: list[str], why: str) -> str:
     return (
         f"Could not check whether {who} can open the layers already on the portal "
         f"({why.rstrip('.')}), so nothing was published."
+    )
+
+
+def sharing_check_failed_text(group_names: list[str], why: str) -> str:
+    """The Sharing window could not check the map's layers, so it saved nothing."""
+    who = ", ".join(group_names) or "the groups"
+    return (
+        f"Could not check whether {who} can open the layers of this map "
+        f"({why.rstrip('.')}), so nothing was changed."
     )
 
 

@@ -12,13 +12,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from qgis.PyQt.QtCore import Qt  # type: ignore[import-not-found]
 from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
-    QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
     QMessageBox,
+    QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -26,8 +32,19 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
 from ..browser.refresh import refresh_browser_tree
 from ..log import get_logger
 from ..portal import get_client
+from ..publish.group_share import (
+    CANNOT_SEE,
+    cannot_open_for_access_text,
+    cannot_open_text,
+    closed_layers_for_groups,
+    layers_closed_to_everyone,
+    map_layer_item_ids,
+    share_closed_layers,
+    sharing_check_failed_text,
+)
 from ..settings import ConnectionProfile
 from ..tasks import format_error, run_in_task
+from .group_picker import ask_share_layers
 
 _log = get_logger(__name__)
 
@@ -35,18 +52,16 @@ _log = get_logger(__name__)
 #: words, no jargon: the audience is someone deciding who sees their
 #: work, not someone who knows what an ACL is.
 SHARING_CHOICES: tuple[tuple[str, str, str], ...] = (
-    ("private", "Private", "Only you and people you share with."),
-    (
-        "org",
-        "Your organization",
-        "Everyone with a login in your org.",
-    ),
-    (
-        "public",
-        "Public",
-        "Anyone on the internet.",
-    ),
+    ("private", "Private", "Only you and people you share with"),
+    ("org", "Your organization", "Everyone with a login in your organization"),
+    ("public", "Public", "Anyone on the internet"),
 )
+
+#: The portal's words for a group's permission on an item.
+PERMISSION_WORDS = {"view": "Can view", "edit": "Can edit data", "admin": "Can manage"}
+
+#: Most matches listed under "Add a group".
+MATCH_LIMIT = 6
 
 
 def plan_sharing_change(current: str, chosen: str) -> str | None:
@@ -106,8 +121,106 @@ def sharing_error_text(exc: BaseException) -> str:
     return text
 
 
+class GroupShareModel:
+    """Which groups an item is shared with, and what Save would change.
+
+    Only groups the person can see (``available``) are ever shown or
+    changed. A share with any other group is left alone and only
+    counted, so hundreds of groups never need hundreds of rows.
+    """
+
+    def __init__(self, available: list[tuple[str, str]], shared: dict[str, str]) -> None:
+        self._names = dict(available)
+        self._initial = {g: p for g, p in shared.items() if g in self._names}
+        self.other_count = len([g for g in shared if g not in self._names])
+        # group id -> stored permission, or None for one added here
+        self._present: dict[str, str | None] = dict(self._initial)
+
+    def rows(self) -> list[tuple[str, str, str]]:
+        """(id, name, permission text) of the groups with access, by name."""
+        out = []
+        for gid, perm in self._present.items():
+            word = PERMISSION_WORDS.get(perm or "view", "Can view")
+            text = word + (" (not saved yet)" if perm is None else "")
+            out.append((gid, self._names[gid], text))
+        return sorted(out, key=lambda r: r[1].lower())
+
+    def name_of(self, group_id: str) -> str:
+        return self._names.get(group_id, group_id)
+
+    def add(self, group_id: str) -> None:
+        if group_id in self._names and group_id not in self._present:
+            # A group that had access before and was removed comes back as it was.
+            self._present[group_id] = self._initial.get(group_id)
+
+    def remove(self, group_id: str) -> None:
+        self._present.pop(group_id, None)
+
+    def matches(self, text: str, limit: int = MATCH_LIMIT) -> tuple[list[tuple[str, str]], int]:
+        """Groups to offer under "Add a group" and how many more there are.
+
+        Nothing is listed before typing unless the whole list is short."""
+        needle = text.strip().lower()
+        pool = sorted(
+            ((g, n) for g, n in self._names.items() if g not in self._present),
+            key=lambda p: p[1].lower(),
+        )
+        if needle:
+            pool = [p for p in pool if needle in p[1].lower()]
+        elif len(pool) > limit:
+            return [], 0
+        return pool[:limit], max(0, len(pool) - limit)
+
+    def changes(self) -> tuple[list[str], list[str]]:
+        """(groups to share with, groups to unshare)."""
+        return plan_group_share_changes(
+            list(self._initial), list(self._present), list(self._names)
+        )
+
+    @property
+    def dirty(self) -> bool:
+        share, unshare = self.changes()
+        return bool(share or unshare)
+
+
+class _FindBox(QLineEdit):
+    """Search box that hands the Down arrow to the match list."""
+
+    def keyPressEvent(self, event: Any) -> None:  # Qt override
+        if event.key() == Qt.Key.Key_Down and self.on_down is not None:
+            self.on_down()
+            return
+        super().keyPressEvent(event)
+
+    on_down: Any = None
+
+
+class _MatchList(QListWidget):
+    """Match list where Enter adds the highlighted group."""
+
+    on_enter: Any = None
+
+    def keyPressEvent(self, event: Any) -> None:  # Qt override
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.on_enter is not None:
+            self.on_enter(self.currentRow())
+            return
+        super().keyPressEvent(event)
+
+
+def _plain(text: str = "", style: str = "") -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    if style:
+        label.setStyleSheet(style)
+    return label
+
+
+_MUTED = "color: gray;"
+
+
 class SharingDialog(QDialog):
-    """Radio choice + save. The current access is preselected."""
+    """Who can see it, the groups that have access, and a search to add more."""
 
     def __init__(
         self,
@@ -118,55 +231,147 @@ class SharingDialog(QDialog):
         parent: QWidget | None = None,
         *,
         groups: list[tuple[str, str]] | None = None,
-        shared_group_ids: list[str] | None = None,
+        shared_groups: dict[str, str] | None = None,
+        item_type: str = "",
     ) -> None:
         super().__init__(parent)
+        self._item_type = (item_type or "").replace("-", "_")
+        self._closed = False
+        self._working = False
         self._profile = profile
         self._item_id = item_id
         self._current = current_access
-        self._initial_groups = list(shared_group_ids or [])
-        self.setWindowTitle(f"Sharing: {item_title}")
-        self.setMinimumWidth(420)
+        self._groups = GroupShareModel(groups or [], shared_groups or {})
+        self._has_groups = bool(groups)
+        self._match_ids: list[str] = []
+        self.setWindowTitle("Sharing")
+        self.setMinimumWidth(560)
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Who can see {item_title!r}?"))
+        inner = QWidget()
+        body = QVBoxLayout(inner)
+        body.addWidget(_plain(item_title, "font-size: 14pt; font-weight: bold;"))
+        body.addWidget(_plain("Who can see it", _MUTED))
         self._radios: list[tuple[str, QRadioButton]] = []
         for value, label, description in SHARING_CHOICES:
-            radio = QRadioButton(label)
-            radio.setToolTip(description)
+            radio = QRadioButton(f"{label}: {description[0].lower()}{description[1:]}")
             radio.setChecked(value == current_access)
-            layout.addWidget(radio)
-            note = QLabel(description)
-            note.setStyleSheet("color: gray; margin-left: 22px;")
-            layout.addWidget(note)
+            body.addWidget(radio)
             self._radios.append((value, radio))
 
-        # Group shares sit alongside the audience, not inside it: a
-        # private item shared with a group is exactly how the portal
-        # models "these people and nobody else".
-        self._group_boxes: list[tuple[str, QCheckBox]] = []
-        if groups:
-            layout.addWidget(QLabel("Also share with these groups:"))
-            for group_id, group_name in groups:
-                box = QCheckBox(group_name)
-                box.setChecked(group_id in self._initial_groups)
-                layout.addWidget(box)
-                self._group_boxes.append((group_id, box))
-            note = QLabel(
-                "Groups get view access. Finer permissions and "
-                "geographic limits are managed in the portal."
-            )
-            note.setStyleSheet("color: gray;")
-            note.setWordWrap(True)
-            layout.addWidget(note)
+        self._rows = QVBoxLayout()
+        self._find = _FindBox()
+        self._matches = _MatchList()
+        self._more = _plain("", _MUTED)
+        self._other = _plain("", _MUTED)
+        if self._has_groups:
+            body.addWidget(_plain("Groups", _MUTED))
+            body.addLayout(self._rows)
+            body.addWidget(_plain("Add a group", _MUTED))
+            self._find.setPlaceholderText("Find a group")
+            self._find.setClearButtonEnabled(True)
+            self._find.textChanged.connect(lambda _t: self._show_matches())
+            self._find.returnPressed.connect(self._add_first_match)
+            self._find.on_down = self._matches.setFocus
+            # One signal for the mouse, one for Enter: a click that also
+            # "activates" must not add twice.
+            self._matches.itemClicked.connect(lambda item: self._add_match(self._matches.row(item)))
+            self._matches.on_enter = self._add_match
+            body.addWidget(self._find)
+            body.addWidget(self._matches)
+            body.addWidget(self._more)
+            body.addWidget(self._other)
+        body.addStretch(1)
+
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(inner)
 
         buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save
-            | QDialogButtonBox.StandardButton.Cancel
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close
         )
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self._buttons = buttons
+        # Enter in the search box or the match list adds a group; it must
+        # never press Save.
+        for kind in (QDialogButtonBox.StandardButton.Save, QDialogButtonBox.StandardButton.Close):
+            button = buttons.button(kind)
+            button.setAutoDefault(False)
+            button.setDefault(False)
+
+        # The buttons sit outside the scrolling part so they never scroll away.
+        root = QVBoxLayout(self)
+        root.addWidget(area, 1)
+        root.addWidget(buttons)
+        self.resize(580, 560 if self._has_groups else 300)
+        if self._has_groups:
+            self._render()
+
+    # ----- Groups -----
+
+    def _render(self) -> None:
+        while self._rows.count():
+            item = self._rows.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        rows = self._groups.rows()
+        if not rows:
+            self._rows.addWidget(_plain("No groups yet", _MUTED))
+        for gid, name, text in rows:
+            line = QWidget()
+            box = QHBoxLayout(line)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.addWidget(_plain(name), 1)
+            box.addWidget(_plain(text, _MUTED))
+            remove = QPushButton("Remove")
+            remove.setFlat(True)
+            remove.setCursor(Qt.CursorShape.PointingHandCursor)
+            remove.setStyleSheet("color: palette(link); text-decoration: underline;")
+            remove.clicked.connect(lambda _c=False, g=gid: self._remove(g))
+            box.addWidget(remove)
+            self._rows.addWidget(line)
+        if self._groups.other_count:
+            n = self._groups.other_count
+            word = "group" if n == 1 else "groups"
+            self._other.setText(
+                f"Also shared with {n} other {word} you are not in. They are not changed here."
+            )
+        self._show_matches()
+
+    def _show_matches(self) -> None:
+        text = self._find.text()
+        found, more = self._groups.matches(text)
+        self._match_ids = [g for g, _n in found]
+        self._matches.clear()
+        for _g, name in found:
+            self._matches.addItem(name)
+        self._matches.setVisible(bool(found))
+        # Just tall enough for the rows, so the list never leaves a gap.
+        self._matches.setFixedHeight(len(found) * 24 + 8)
+        if more:
+            self._more.setText(f"{more} more. Keep typing to narrow the list.")
+        elif text.strip() and not found:
+            self._more.setText("No group by that name.")
+        else:
+            self._more.setText("")
+
+    def _add_match(self, row: int) -> None:
+        if 0 <= row < len(self._match_ids):
+            self._groups.add(self._match_ids[row])
+            self._find.setText("")
+            self._render()
+
+    def _add_first_match(self) -> None:
+        self._add_match(0)
+
+    def _remove(self, group_id: str) -> None:
+        self._groups.remove(group_id)
+        self._render()
+
+    # ----- Save and close -----
 
     def _chosen(self) -> str:
         for value, radio in self._radios:
@@ -174,23 +379,93 @@ class SharingDialog(QDialog):
                 return value
         return self._current
 
-    def _chosen_groups(self) -> list[str]:
-        return [
-            group_id
-            for group_id, box in self._group_boxes
-            if box.isChecked()
-        ]
+    def _dirty(self) -> bool:
+        return plan_sharing_change(self._current, self._chosen()) is not None or self._groups.dirty
+
+    def reject(self) -> None:  # Qt override
+        if self._dirty() and not _confirm_close(self):
+            return
+        super().reject()
+
+    def done(self, result: int) -> None:  # QGIS API name
+        self._closed = True
+        super().done(result)
+
+    def _work(self, on: bool) -> None:
+        """Nothing is changed while a check or a save is running."""
+        self._working = on
+        self._buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(not on)
+        self._find.setEnabled(not on)
 
     def _on_save(self) -> None:
+        if self._working:
+            return
         access = plan_sharing_change(self._current, self._chosen())
-        to_share, to_unshare = plan_group_share_changes(
-            self._initial_groups,
-            self._chosen_groups(),
-            [group_id for group_id, _box in self._group_boxes],
-        )
+        to_share, to_unshare = self._groups.changes()
         if access is None and not to_share and not to_unshare:
             self.accept()
             return
+        if self._item_type == "map" and to_share:
+            self._work(True)
+            self._check_map_layers(access, to_share, to_unshare)
+        else:
+            self._write(access, to_share, to_unshare, {}, [])
+
+    def _check_map_layers(
+        self, access: str | None, to_share: list[str], to_unshare: list[str]
+    ) -> None:
+        """Before a map is opened to a group, see which of its layers the
+        group cannot open and ask, group by group (Pro does the same)."""
+
+        def check(_handle: Any) -> dict[str, list[tuple[str, str]]]:
+            client = get_client(self._profile)
+            data = client.items.get_raw(self._item_id).get("data")
+            return closed_layers_for_groups(client, map_layer_item_ids(data), to_share)
+
+        def asked(closed: dict[str, list[tuple[str, str]]]) -> None:
+            if self._closed:
+                return
+            chosen: dict[str, list[tuple[str, str]]] = {}
+            cannot_see: list[tuple[str, list[str]]] = []
+            for group in to_share:
+                layers = closed.get(group, [])
+                askable = [(i, t) for i, t in layers if t != CANNOT_SEE]
+                if askable and ask_share_layers(
+                    self, self._groups.name_of(group), [t for _i, t in askable]
+                ):
+                    chosen[group] = askable
+                if len(askable) != len(layers):
+                    cannot_see.append((group, [CANNOT_SEE]))
+            self._write(access, to_share, to_unshare, chosen, cannot_see)
+
+        def failed(exc: BaseException) -> None:
+            _log.error("map layer check failed", exc_info=exc)
+            if self._closed:
+                return
+            self._work(False)
+            QMessageBox.warning(
+                self,
+                "Not saved",
+                sharing_check_failed_text(
+                    [self._groups.name_of(g) for g in to_share], format_error(exc)
+                ),
+            )
+
+        run_in_task("GratisGIS: check layer sharing", check, asked, failed, cancelable=False)
+
+    def _write(
+        self,
+        access: str | None,
+        to_share: list[str],
+        to_unshare: list[str],
+        chosen: dict[str, list[tuple[str, str]]],
+        cannot_see: list[tuple[str, list[str]]],
+    ) -> None:
+        self._work(True)
+        notes: list[str] = []
+        names = {g: self._groups.name_of(g) for g in [*to_share, *to_unshare]}
+        if cannot_see:
+            notes.append(cannot_open_text(cannot_see, names))
 
         def save(_handle: Any) -> None:
             client = get_client(self._profile)
@@ -200,16 +475,39 @@ class SharingDialog(QDialog):
                 client.items.share_with_group(self._item_id, group_id)
             for group_id in to_unshare:
                 client.items.unshare_with_group(self._item_id, group_id)
+            for group, titles in share_closed_layers(client, chosen):
+                notes.append(
+                    f"Not done: could not share with {names.get(group, group)}: "
+                    + ", ".join(titles) + "."
+                )
+            if access in ("org", "public") and self._item_type == "map":
+                # Opening the map to more people: say which of its layers
+                # those people still cannot open.
+                try:
+                    data = client.items.get_raw(self._item_id).get("data")
+                    bad = layers_closed_to_everyone(client, map_layer_item_ids(data), access)
+                    notes.append(cannot_open_for_access_text(access, bad))
+                except Exception as exc:
+                    notes.append(
+                        f"Not done: could not check the layers of the map: {format_error(exc)}"
+                    )
 
         def done(_result: Any) -> None:
             # The item may have moved between buckets (My Content
             # stays, but Public and Org listings change), so the tree
             # is refreshed rather than patched in place.
             refresh_browser_tree()
+            if self._closed:
+                return
+            if notes:
+                QMessageBox.warning(self, "Sharing", "\n".join(n for n in notes if n))
             self.accept()
 
         def failed(exc: BaseException) -> None:
             _log.error("sharing change failed", exc_info=exc)
+            if self._closed:
+                return
+            self._work(False)
             QMessageBox.warning(
                 self, "Could not change sharing", sharing_error_text(exc)
             )
@@ -217,3 +515,19 @@ class SharingDialog(QDialog):
         run_in_task(
             "GratisGIS: change sharing", save, done, failed, cancelable=False
         )
+
+
+def _confirm_close(parent: Any) -> bool:
+    """Ask before closing with unsaved changes. Keep editing is the default."""
+    box = QMessageBox(parent)
+    box.setWindowTitle("GratisGIS")
+    box.setIcon(QMessageBox.Icon.NoIcon)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText("Close without saving?")
+    box.setInformativeText("You changed who this is shared with.")
+    close = box.addButton("Close without saving", QMessageBox.ButtonRole.DestructiveRole)
+    keep = box.addButton("Keep editing", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(keep)
+    box.setEscapeButton(keep)
+    box.exec()
+    return box.clickedButton() is close

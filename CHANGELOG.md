@@ -13,12 +13,29 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Added
 
+- **Update map shows what it will do before anything is written.** Pick a
+  map and the window reads it and says "Adds 2 layers: Hydrants, Valves",
+  "3 layers stay as they are" and "Styling on the portal won't change.";
+  the button is off when there is nothing new. One highlighted line appears
+  when data collections follow the map and layers are being added. The
+  separate yes or no question is gone. Maps also get "Update from QGIS
+  project..." in their right-click menu, in the Browser and in search results.
+- **Right-click actions on search results**, the same as in the Browser tree
+  and in the Pro add-in: Add to map (Open in QGIS for a map), Open in portal,
+  Sharing..., What uses this..., and Restore to a time... for data layers.
+  Browser items gain Open in portal too, and "Open map in QGIS" is now
+  "Open in QGIS".
+- **What uses this** now opens a proper window: the item name and type, a
+  one-line summary, the items grouped as Maps, Data collections, Dashboards
+  and Apps with who can see each and a link to open it in the portal,
+  and one highlighted line when data collections follow a map. Same layout
+  and words as the ArcGIS Pro add-in.
 - **Update a map that is already on the portal.** In Publish map, choose
   "Update an existing map instead..." and pick one of your maps. Layers
   already on it keep their styling, pop-ups, labels and field marks; layers
   new to the project are added at the top without a field mark; nothing is
   taken out unless you tick it. Before writing, the portal is asked which
-  data collections follow the map (you are asked first if any do), and the
+  data collections follow the map (a highlighted line says so), and the
   write is refused if the map changed on the portal since it was read.
 - **What uses this.** Right-click a data layer, map, tile layer, basemap
   or service and choose "What uses this..." to see the items that use it.
@@ -121,6 +138,34 @@ for the client library; the QGIS plugin uses its own version line in
 
 ### Changed
 
+- **Quieter results.** Publishing a map and opening a portal map now say so in
+  the QGIS message bar ("Published: \"X\" is on the portal.", "Opened \"X\"")
+  and open a small window only when something needs a look: a "Not done"
+  line from Publish map, or layers that did not open.
+- **Sharing a map with a group checks its layers**, like the Pro add-in. If the
+  group cannot open some of the map's layers you are asked "Share 2 layers with
+  Randolph?" (Share layers / Don't share), and layers you cannot open yourself
+  are reported as "Not done". If the check cannot be made, nothing is saved.
+  Opening a map to your organization or the public names any of its layers
+  those people still cannot open.
+- **Publish map is tidier.** The window is called Publish map. "Update existing
+  map..." now sits with Publish and Cancel instead of as a full-width bar,
+  "Add all to portal" sits beside the list it acts on, the list headings are
+  short, and the summary is one line ("3 layers will be in the map. 2 are not
+  on the portal.") instead of a line of coordinates.
+- **The Sharing window** is rebuilt like the Pro add-in's: Who can see it, then
+  only the groups that already have access (with Can view or Can edit data and
+  Remove), then a search box to add a group. It copes with hundreds of groups,
+  says "Also shared with N other groups you are not in" for shares it does not
+  touch, keeps Save and Close outside the scrolling part, and asks "Close
+  without saving?" when you close with changes.
+- The question before opening a map's closed layers to a group is short now:
+  "Share 2 layers with Randolph?", one line naming the layers, the rest behind
+  Details, and buttons named for what they do: Share layers and Don't share.
+  Enter and Esc give Don't share.
+- **Many groups are easy to handle.** The Sharing window and the publish
+  dialogs show the groups in a scrolling list with a "Find a group" box once
+  there are more than eight. Searching never changes what is ticked.
 - **Shared uses the portal's own list.** The Shared folder showed every
   organization item you do not own. It now shows what people actually shared
   with you, directly or through a group, including items that are otherwise

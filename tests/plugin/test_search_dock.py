@@ -30,7 +30,7 @@ from tests.plugin.conftest import install_qgis_stub
 
 _WIDGETS = [
     "QCheckBox", "QComboBox", "QDockWidget", "QHBoxLayout", "QLabel", "QLineEdit",
-    "QListWidget", "QListWidgetItem", "QMessageBox", "QPushButton",
+    "QListWidget", "QListWidgetItem", "QMenu", "QMessageBox", "QPushButton",
     "QVBoxLayout", "QWidget",
 ]
 
@@ -536,3 +536,71 @@ class TestOnlyMine:
         dock._on_search()
         assert dock.asked == []
         assert "Sign in again" in dock._status.text
+
+
+class TestResultsContextMenu:
+    """Right-click on a result offers the same actions, in the Pro order."""
+
+    class _Menu:
+        last: Any = None
+
+        def __init__(self, _parent: Any) -> None:
+            self.entries: list[str] = []
+            type(self).last = self
+
+        def addAction(self, action: Any) -> Any:  # Qt API name
+            label = action if isinstance(action, str) else action.label
+            self.entries.append(label)
+            return SimpleNamespace(triggered=SimpleNamespace(connect=lambda _f: None))
+
+        def addSeparator(self) -> None:  # Qt API name
+            self.entries.append("-")
+
+        def exec(self, _pos: Any) -> None:
+            pass
+
+    def _run(self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch, item_type: str) -> list[str]:
+        import sys
+
+        def action(label: str) -> Any:
+            return lambda *_a, **_k: SimpleNamespace(label=label)
+
+        fake = ModuleType("gratisgis_qgis.browser.items")
+        fake.open_in_portal_action = action("Open in portal")  # type: ignore[attr-defined]
+        fake.sharing_action = action("Sharing...")  # type: ignore[attr-defined]
+        fake.usage_action = action("What uses this...")  # type: ignore[attr-defined]
+        fake.restore_action = action("Restore to a time...")  # type: ignore[attr-defined]
+        fake.update_actions = lambda *_a: [SimpleNamespace(label="Update from QGIS project...")]  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "gratisgis_qgis.browser.items", fake)
+        monkeypatch.setattr(mod, "QMenu", self._Menu)
+        row = SimpleNamespace(data=lambda _r: {"id": "i1", "type": item_type, "title": "T"})
+        dock = mod.GratisGISSearchDock.__new__(mod.GratisGISSearchDock)
+        dock._results = SimpleNamespace(
+            itemAt=lambda _p: row,
+            currentItem=lambda: row,
+            setCurrentItem=lambda _i: None,
+            viewport=lambda: SimpleNamespace(mapToGlobal=lambda p: p),
+        )
+        dock._selected_profile_name = lambda: "p"  # type: ignore[method-assign]
+        dock._store = SimpleNamespace(get=lambda _n: SimpleNamespace(name="p"))
+        monkeypatch.setattr(
+            mod.ItemSummary, "from_api", staticmethod(lambda d: SimpleNamespace(**d))
+        )
+        dock._on_results_context_menu(0)
+        entries: list[str] = self._Menu.last.entries
+        return entries
+
+    def test_a_data_layer_menu_is_in_the_pro_order(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._run(mod, monkeypatch, "data_layer") == [
+            "Add to map", "Open in portal", "-", "Sharing...", "What uses this...",
+            "Restore to a time...", "-", "Properties...",
+        ]
+
+    def test_a_map_opens_in_qgis_and_has_no_restore(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        entries = self._run(mod, monkeypatch, "map")
+        assert entries[0] == "Open in QGIS" and "Restore to a time..." not in entries
+        assert entries.index("What uses this...") < entries.index("Update from QGIS project...")

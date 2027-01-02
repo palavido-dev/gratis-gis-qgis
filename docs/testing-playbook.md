@@ -414,6 +414,18 @@ catalog.
    you are not in, open Sharing... and save: that share is still there.
    Re-sharing with a group that had edit permission keeps edit.
 
+10. **Right-click actions and Open in portal.** Right-click an item in the
+    Browser tree and in the search results: the same actions appear in both,
+    including **Open in portal**.
+11. **Update map preview.** In Publish map, **Update an existing map instead...**
+    shows what it will do before anything is written; **Update from QGIS
+    project** does the update. Nothing is written if you cancel at the
+    preview.
+12. **Sharing window with many groups.** Open **Sharing...** on an item in a
+    portal where you are in hundreds of groups: the window stays quick, and
+    sharing a map with a group asks first if its layers are not shared with
+    that group.
+
 The full step-by-step sheet for 2 to 9 is in the project plan folder
 (plan/qgis/parity-test-sheet.md).
 

@@ -10,10 +10,12 @@ import pytest
 from gratisgis_client.errors import PortalError
 from gratisgis_qgis.publish.map_update import (
     MapMerge,
+    UpdateReading,
     UpdateRefused,
-    collections_question,
     collections_unchecked,
     merge_map,
+    preview_lines,
+    preview_warning,
     read_for_update,
     removal_candidates,
     same_source,
@@ -102,14 +104,31 @@ class TestCandidatesAndText:
         assert "Taken out: C." in text and "These had a field mark, so crews lose them: C." in text
         assert "so left in place: D." in text and "Restyling in QGIS does not change it." in text
 
-    def test_collections_wording(self) -> None:
-        one = collections_question(1, ["Pumps"])
-        assert one.startswith("1 data collection follows this map: Pumps.")
-        assert one.endswith("Update the map?")
-        assert "(and more" in collections_question(12, ["a", "b"])
+    def test_unchecked_wording(self) -> None:
         assert collections_unchecked("offline.") == (
             "Data collections that use this map could not be checked (offline), so nothing was changed."
         )
+
+    def test_preview_words_match_pro(self) -> None:
+        m = MapMerge(data={}, added=["Hydrants", "Valves"], kept=["a", "b"], left_in_place=["c"])
+        assert preview_lines(m) == [
+            "Adds 2 layers: Hydrants, Valves",
+            "3 layers stay as they are",
+            "Styling on the portal won't change.",
+        ]
+        none = MapMerge(data={}, kept=["a"])
+        assert preview_lines(none)[:2] == ["Nothing new to add", "1 layer stays as it is"]
+        many = MapMerge(data={}, added=["a", "b", "c", "d", "e"])
+        assert preview_lines(many)[0] == "Adds 5 layers: a, b, c and 2 more"
+        assert "Takes out 1 layer: x" in preview_lines(MapMerge(data={}, removed=["x"]))
+
+    def test_preview_warning_only_when_collections_follow_and_layers_are_added(self) -> None:
+        assert preview_warning(2) == (
+            "2 data collections follow this map. Crews can't collect on new layers "
+            "until you turn editing on for them in the portal map."
+        )
+        assert preview_warning(1).startswith("1 data collection follows this map.")
+        assert preview_warning(0) == "" and preview_warning(2, adding=False) == ""
 
 
 def _client(body: Any, use: Any = None, update: Any = None) -> SimpleNamespace:
@@ -140,6 +159,7 @@ class TestReadAndWrite:
     def test_reads_the_map_its_time_and_who_follows_it(self) -> None:
         use = {"count": 2, "collections": [{"id": "a", "title": "Pumps"}]}
         r = read_for_update(_client(_BODY, use), "m")
+        assert isinstance(r, UpdateReading)
         assert r.updated_at == "2027-01-01T10:00:00.123Z"
         assert (r.collection_count, r.collection_titles) == (2, ["Pumps"])
 

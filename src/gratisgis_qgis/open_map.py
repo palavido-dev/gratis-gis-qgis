@@ -646,8 +646,16 @@ def launch_open_map(profile: Any, item_id: str, title: str, iface: Any) -> None:
     task; the plan is computed there too, since it is pure. Only the
     layer construction lands back on the GUI thread.
     """
+    from qgis.PyQt.QtCore import Qt  # type: ignore[import-not-found]
     from qgis.PyQt.QtWidgets import QMessageBox  # type: ignore[import-not-found]
 
+    from .notices import (
+        not_opened_line,
+        opened_problem_heading,
+        opened_text,
+        opened_title,
+        show_notice,
+    )
     from .portal import get_item
     from .tasks import run_in_task
 
@@ -669,14 +677,16 @@ def launch_open_map(profile: Any, item_id: str, title: str, iface: Any) -> None:
 
     def done(plan: MapOpenPlan) -> None:
         added, problems = open_map_in_project(plan, iface)
-        if problems:
-            QMessageBox.information(
-                iface.mainWindow() if iface else None,
-                "Map opened with notes",
-                f"Added {added} layer(s) from {plan.title!r}.\n\n"
-                "Some layers could not be added:\n\n- "
-                + "\n- ".join(problems),
-            )
+        if not problems:
+            show_notice(iface, opened_title(plan.title), opened_text(added))
+            return
+        box = QMessageBox(iface.mainWindow() if iface else None)
+        box.setWindowTitle("GratisGIS")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(opened_problem_heading(plan.title, added))
+        box.setInformativeText(not_opened_line(len(problems)))
+        box.setDetailedText("\n".join(problems))
+        box.exec()
 
     def failed(exc: BaseException) -> None:
         _log.error("open map failed", exc_info=exc)

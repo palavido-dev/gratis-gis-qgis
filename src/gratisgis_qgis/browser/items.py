@@ -278,6 +278,36 @@ class ConnectionItem(QgsDataCollectionItem):
         ]
 
 
+def open_in_portal_action(profile_name: str, item: ItemSummary, parent: object) -> object:
+    """The "Open in portal" context-menu action: the item's page in the browser."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("Open in portal", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtCore import QUrl  # type: ignore[import-not-found]
+        from qgis.PyQt.QtGui import QDesktopServices  # type: ignore[import-not-found]
+
+        from ..usage import item_page_url
+
+        profile = ConnectionStore().get(profile_name)
+        if profile is None:
+            return
+        QDesktopServices.openUrl(QUrl(item_page_url(profile.portal_url, item.id)))
+
+    action.triggered.connect(launch)
+    return action
+
+
+def portal_actions(profile_name: str, item: ItemSummary, parent: object) -> list[object]:
+    """"Open in portal" and a separator, ahead of Sharing and What uses this."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    divider = QAction(parent)
+    divider.setSeparator(True)
+    return [open_in_portal_action(profile_name, item, parent), divider]
+
+
 def sharing_action(
     profile_name: str, item: ItemSummary, parent: object
 ) -> object:
@@ -308,11 +338,21 @@ def sharing_action(
         # Groups and current shares come from the portal, so they are
         # fetched on a worker before the dialog opens; the dialog
         # itself never talks to the network except on Save.
-        def fetch(_handle: object) -> tuple[list, list[str]]:
+        def fetch(_handle: object) -> tuple[list, dict[str, str]]:
             client = get_client(profile)
-            return (client.groups.list(), client.items.list_group_shares(item.id))
+            groups = client.groups.list()
+            if profile.user_id:
+                # GET /groups also lists org and public groups the person is
+                # not in; only their own are offered, as in Publish map.
+                try:
+                    mine = client.groups.my_group_ids(profile.user_id)
+                    groups = [g for g in groups if g.id in mine]
+                except Exception as exc:
+                    # Better the whole list than a window that will not open.
+                    _log.warning("sharing: could not read my groups", exc_info=exc)
+            return (groups, client.items.group_shares(item.id))
 
-        def done(result: tuple[list, list[str]]) -> None:
+        def done(result: tuple[list, dict[str, str]]) -> None:
             groups, shared = result
             SharingDialog(
                 profile,
@@ -321,7 +361,8 @@ def sharing_action(
                 item.access or "private",
                 parent_widget,
                 groups=[(g.id, g.name) for g in groups],
-                shared_group_ids=shared,
+                shared_groups=shared,
+                item_type=item.type,
             ).exec()
 
         def failed(exc: BaseException) -> None:
@@ -393,7 +434,7 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
         from qgis.utils import iface  # type: ignore[import-not-found]
 
         from ..tasks import format_error, run_in_task
-        from ..usage import fetch_usage, usage_text
+        from ..usage import fetch_usage
 
         profile = ConnectionStore().get(profile_name)
         window = iface.mainWindow() if iface else None
@@ -402,11 +443,12 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
             return
 
         def look(_handle: object) -> str:
-            usage = fetch_usage(get_client(profile), item.id, item.type, format_error)
-            return usage_text(item.title, usage)
+            return fetch_usage(get_client(profile), item.id, item.type, format_error)
 
-        def done(text: str) -> None:
-            QMessageBox.information(window, f"What uses {item.title}", text)
+        def done(usage: object) -> None:
+            from ..ui.usage_dialog import UsageDialog
+
+            UsageDialog(window, item.title, item.type, usage, profile.portal_url).exec()
 
         def failed(exc: BaseException) -> None:
             QMessageBox.warning(window, "GratisGIS", f"Could not look this up: {format_error(exc)}")
@@ -415,6 +457,38 @@ def usage_action(profile_name: str, item: ItemSummary, parent: object) -> object
 
     action.triggered.connect(launch)
     return action
+
+
+def update_from_project_action(profile_name: str, item: ItemSummary, parent: object) -> object:
+    """The "Update from QGIS project..." action on a map."""
+    from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
+
+    action = QAction("Update from QGIS project...", parent)
+
+    def launch(_checked: bool = False) -> None:
+        from qgis.PyQt.QtWidgets import QMessageBox  # type: ignore[import-not-found]
+        from qgis.utils import iface  # type: ignore[import-not-found]
+
+        profile = ConnectionStore().get(profile_name)
+        window = iface.mainWindow() if iface else None
+        if profile is None or not profile.authcfg_id:
+            QMessageBox.information(window, "GratisGIS", "Sign in to your GratisGIS portal first.")
+            return
+        from ..ui.publish_project_dialog import launch_update_from_project
+
+        launch_update_from_project(iface, profile, item.id, item.title)
+
+    action.triggered.connect(launch)
+    return action
+
+
+def update_actions(profile_name: str, item: ItemSummary, parent: object) -> list[object]:
+    """"Update from QGIS project..." only on a map the person owns, as
+    the Update map list does; a viewer's update would just fail."""
+    profile = ConnectionStore().get(profile_name)
+    if profile is None or not profile.user_id or item.owner_id != profile.user_id:
+        return []
+    return [update_from_project_action(profile_name, item, parent)]
 
 
 def restore_action(
@@ -963,6 +1037,7 @@ class DataLayerItem(QgsDataCollectionItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile.name, self._item, parent),
             sharing_action(self._profile.name, self._item, parent),
             usage_action(self._profile.name, self._item, parent),
             restore_action(self._profile.name, self._item, None, parent),
@@ -1356,6 +1431,7 @@ class TileLayerItem(QgsLayerItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
@@ -1472,6 +1548,7 @@ class BasemapItem(QgsLayerItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
@@ -1534,6 +1611,7 @@ class ServiceItem(QgsDataCollectionItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile.name, self._item, parent),
             sharing_action(self._profile.name, self._item, parent),
             usage_action(self._profile.name, self._item, parent),
         ]
@@ -1720,6 +1798,7 @@ class GenericItem(QgsDataItem):
 
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         return [
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
         ]
@@ -1776,12 +1855,14 @@ class MapItem(QgsDataItem):
     def actions(self, parent: QgsDataItem) -> list:  # QGIS API name
         from qgis.PyQt.QtWidgets import QAction  # type: ignore[import-not-found]
 
-        action = QAction("Open map in QGIS", parent)
+        action = QAction("Open in QGIS", parent)
         action.triggered.connect(lambda _checked=False: self._launch())
         return [
             action,
+            *portal_actions(self._profile_name, self._item, parent),
             sharing_action(self._profile_name, self._item, parent),
             usage_action(self._profile_name, self._item, parent),
+            *update_actions(self._profile_name, self._item, parent),
         ]
 
 

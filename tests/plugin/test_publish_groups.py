@@ -7,24 +7,27 @@ must come back as a note, never undo a publish that worked.
 from __future__ import annotations
 
 from types import ModuleType, SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
 from gratisgis_client.errors import PortalError
 from gratisgis_qgis.publish.group_share import (
-    already_on_portal_question,
+    ShareQuestion,
     cannot_open_for_access_text,
     cannot_open_sentence,
     cannot_open_text,
     check_failed_text,
     closed_layers_for_groups,
+    closed_layers_question,
     layers_closed_to_everyone,
     left_as_they_were_text,
+    map_layer_item_ids,
     share_closed_layers,
     share_failure_text,
     share_item_with_groups,
     share_question,
+    sharing_check_failed_text,
 )
 from gratisgis_qgis.tasks import InlineTaskHandle
 from tests.plugin.conftest import install_qgis_stub
@@ -76,11 +79,18 @@ class TestShareFailureText:
 
 class _Box:
     def __init__(self, text: str = "") -> None:
-        self.text = text
+        self.text = lambda: text  # type: ignore[assignment]
         self.checked = False
+        self.visible = True
 
     def isChecked(self) -> bool:
         return self.checked
+
+    def setChecked(self, v: bool) -> None:
+        self.checked = v
+
+    def setVisible(self, v: bool) -> None:
+        self.visible = v
 
     def deleteLater(self) -> None:
         pass
@@ -111,8 +121,46 @@ class _Container:
     def __init__(self) -> None:
         self.visible = False
 
+    def deleteLater(self) -> None:
+        pass
+
     def setVisible(self, v: bool) -> None:
         self.visible = v
+
+
+class _Signal:
+    def __init__(self) -> None:
+        self.fns: list[Any] = []
+
+    def connect(self, fn: Any) -> None:
+        self.fns.append(fn)
+
+
+class _Edit:
+    instances: ClassVar[list[Any]] = []
+
+    def __init__(self) -> None:
+        self.textChanged = _Signal()
+        _Edit.instances.append(self)
+
+    def setPlaceholderText(self, _t: str) -> None: ...
+
+    def setClearButtonEnabled(self, _v: bool) -> None: ...
+
+
+class _Area:
+    instances: ClassVar[list[Any]] = []
+
+    def __init__(self) -> None:
+        _Area.instances.append(self)
+
+    def setWidgetResizable(self, _v: bool) -> None: ...
+
+    def setMinimumHeight(self, _v: int) -> None: ...
+
+    def setMaximumHeight(self, _v: int) -> None: ...
+
+    def setWidget(self, _w: Any) -> None: ...
 
 
 @pytest.fixture
@@ -122,7 +170,7 @@ def picker(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         {
             "qgis.PyQt.QtWidgets": {
                 n: type(n, (), {})
-                for n in ("QCheckBox", "QLabel", "QVBoxLayout", "QWidget")
+                for n in ("QCheckBox", "QLabel", "QLineEdit", "QScrollArea", "QVBoxLayout", "QWidget")
             }
         },
     )
@@ -133,7 +181,39 @@ def picker(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(m, "QLabel", _Box)
     monkeypatch.setattr(m, "QVBoxLayout", lambda _w: _Layout())
     monkeypatch.setattr(m, "QWidget", lambda _p=None: _Container())
+    monkeypatch.setattr(m, "QLineEdit", _Edit)
+    monkeypatch.setattr(m, "QScrollArea", _Area)
     return m
+
+
+class TestManyGroups:
+    def test_a_few_groups_get_no_search_box_or_scrolling(self, picker: ModuleType) -> None:
+        _Edit.instances.clear()
+        _Area.instances.clear()
+        picker.add_group_checks(_Layout(), [(str(i), f"G{i}") for i in range(3)], (), [])
+        assert _Edit.instances == [] and _Area.instances == []
+
+    def test_hundreds_of_groups_get_a_find_box_and_a_scroll_area(self, picker: ModuleType) -> None:
+        _Edit.instances.clear()
+        _Area.instances.clear()
+        boxes: list[tuple[str, Any]] = []
+        picker.add_group_checks(
+            _Layout(), [(str(i), f"Crew {i}") for i in range(300)], {"7"}, boxes
+        )
+        assert len(_Edit.instances) == 1 and len(_Area.instances) == 1
+        assert [g for g, b in boxes if b.isChecked()] == ["7"]
+        _Edit.instances[0].textChanged.fns[0]("crew 29")
+        shown = [b.text() for _g, b in boxes if b.visible]
+        assert "Crew 29" in shown and "Crew 290" in shown and "Crew 3" not in shown
+
+    def test_searching_keeps_ticks_on_hidden_groups(self, picker: ModuleType) -> None:
+        boxes: list[tuple[str, Any]] = []
+        picker.add_group_checks(_Layout(), [("a", "Alpha"), ("b", "Beta")], {"a"}, boxes)
+        picker.filter_boxes(boxes, "beta")
+        assert [b.visible for _g, b in boxes] == [False, True]
+        assert picker.chosen_group_ids(boxes) == ["a"]
+        picker.filter_boxes(boxes, "  ")
+        assert all(b.visible for _g, b in boxes)
 
 
 class TestGroupPicker:
@@ -141,7 +221,7 @@ class TestGroupPicker:
         box, layout = _Container(), _Layout()
         boxes: list[tuple[str, Any]] = []
         picker.fill_group_box(box, layout, [("g1", "A"), ("g2", "B")], boxes)
-        assert box.visible and [b.text for _g, b in boxes] == ["A", "B"]
+        assert box.visible and [b.text() for _g, b in boxes] == ["A", "B"]
         boxes[1][1].checked = True
         assert picker.chosen_group_ids(boxes) == ["g2"]
 
@@ -216,7 +296,7 @@ class TestRasterPipelineSharesWithGroups:
                 },
                 "qgis.PyQt.QtWidgets": {
                     n: type(n, (), {})
-                    for n in ("QApplication", "QCheckBox", "QComboBox", "QDialog",
+                    for n in ("QApplication", "QCheckBox", "QScrollArea", "QComboBox", "QDialog",
                               "QDialogButtonBox", "QFileDialog", "QFormLayout",
                               "QHBoxLayout", "QLabel", "QLineEdit", "QListWidget",
                               "QListWidgetItem", "QMessageBox", "QPlainTextEdit",
@@ -345,14 +425,21 @@ class TestMapOpenedToEveryone:
 
 class TestPro2516Wording:
     def test_question_singular_and_plural(self) -> None:
-        one = already_on_portal_question("Crew", ["Roads"])
-        assert one == (
-            "People in Crew cannot open this layer that is already on the portal: Roads.\n\n"
-            "Share it with Crew? If you say No, it stays as it is and the group sees the map without it."
+        one = closed_layers_question("Crew", ["Roads"])
+        assert isinstance(one, ShareQuestion)
+        assert one.heading == "Share this layer with Crew?"
+        assert one.line == "People in Crew can't open it yet: Roads."
+        assert one.details == (
+            "If you don't share, it stays as it is and the group sees the map without it."
         )
-        many = already_on_portal_question("Crew", ["a", "b", "c", "d", "e", "f"])
-        assert "these layers that are already on the portal: a, b, c, d, e and 1 more." in many
-        assert "they stay as they are" in many
+        assert (one.share_label, one.skip_label) == ("Share layer", "Don't share")
+        many = closed_layers_question("Randolph", ["Parks", "Wells"])
+        assert many.heading == "Share 2 layers with Randolph?"
+        assert many.line == "People in Randolph can't open them yet: Parks, Wells."
+        assert many.share_label == "Share layers"
+        six = closed_layers_question("Crew", ["a", "b", "c", "d", "e", "f"])
+        assert "a, b, c, d, e and 1 more." in six.line
+        assert "they stay as they are" in six.details
 
     def test_no_and_failed_check_lines(self) -> None:
         assert left_as_they_were_text("Crew", ["Roads"]).startswith(
@@ -378,3 +465,95 @@ def test_layers_the_person_cannot_see_read_as_not_done_not_as_chosen() -> None:
     text = cannot_open_text([("g1", ["a layer you cannot open yourself"])], {"g1": "Crew"})
     assert text.startswith("Not done: People in Crew cannot open this layer the map uses")
     assert "as you chose" not in text
+
+
+class TestAskShareLayers:
+    """The Share layers question: plain text, and Don't share is the default."""
+
+    def _run(self, monkeypatch: pytest.MonkeyPatch, click: str) -> tuple[bool, dict[str, Any]]:
+        seen: dict[str, Any] = {}
+
+        class _Msg:
+            class Icon:
+                NoIcon = 0
+
+            class ButtonRole:
+                AcceptRole = 0
+                RejectRole = 1
+
+            def __init__(self, _parent: Any) -> None:
+                self.buttons: dict[str, Any] = {}
+
+            def setWindowTitle(self, t: str) -> None:  # Qt API name
+                seen["title"] = t
+
+            def setIcon(self, _i: Any) -> None:  # Qt API name
+                pass
+
+            def setTextFormat(self, f: Any) -> None:  # Qt API name
+                seen["format"] = f
+
+            def setText(self, t: str) -> None:  # Qt API name
+                seen["text"] = t
+
+            def setInformativeText(self, t: str) -> None:  # Qt API name
+                seen["line"] = t
+
+            def setDetailedText(self, t: str) -> None:  # Qt API name
+                seen["details"] = t
+
+            def addButton(self, label: str, _role: Any) -> Any:  # Qt API name
+                self.buttons[label] = object()
+                return self.buttons[label]
+
+            def setDefaultButton(self, b: Any) -> None:  # Qt API name
+                seen["default"] = b
+
+            def setEscapeButton(self, b: Any) -> None:  # Qt API name
+                seen["escape"] = b
+
+            def exec(self) -> None:
+                seen["shown"] = True
+
+            def clickedButton(self) -> Any:  # Qt API name
+                seen["skip"] = self.buttons["Don't share"]
+                return self.buttons[click]
+
+        widgets: dict[str, object] = {
+            n: type(n, (), {})
+            for n in ("QCheckBox", "QLabel", "QLineEdit", "QScrollArea", "QVBoxLayout", "QWidget")
+        }
+        widgets["QMessageBox"] = _Msg
+        install_qgis_stub(
+            monkeypatch,
+            {
+                "qgis.PyQt.QtWidgets": widgets,
+                "qgis.PyQt.QtCore": {"Qt": SimpleNamespace(TextFormat=SimpleNamespace(PlainText=2))},
+            },
+        )
+        import gratisgis_qgis.ui.group_picker as m
+
+        return m.ask_share_layers(None, "Randolph", ["Parks", "Wells"]), seen
+
+    def test_share_layers_says_yes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer, seen = self._run(monkeypatch, "Share layers")
+        assert answer is True
+        assert seen["text"] == "Share 2 layers with Randolph?" and seen["format"] == 2
+        assert seen["default"] is seen["skip"] and seen["escape"] is seen["skip"]
+
+    def test_dont_share_says_no(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answer, _seen = self._run(monkeypatch, "Don't share")
+        assert answer is False
+
+
+class TestMapLayerHelpers:
+    def test_layer_item_ids_come_from_the_layer_sources(self) -> None:
+        data = {"layers": [{"source": {"itemId": "a"}}, {"source": {"url": "x"}}, {"source": {"itemId": "b"}}]}
+        assert map_layer_item_ids(data) == ["a", "b"]
+        assert map_layer_item_ids(None) == [] and map_layer_item_ids({"layers": 3}) == []
+
+    def test_sharing_check_failed_text(self) -> None:
+        assert sharing_check_failed_text(["Crew"], "offline.") == (
+            "Could not check whether Crew can open the layers of this map (offline), "
+            "so nothing was changed."
+        )

@@ -28,7 +28,7 @@ from tests.plugin.conftest import install_qgis_stub
 # being imported shows up as an unused stub instead of hiding among
 # spares.
 _WIDGETS = [
-    "QCheckBox", "QComboBox", "QDialog", "QDialogButtonBox", "QFormLayout",
+    "QCheckBox", "QScrollArea", "QComboBox", "QDialog", "QDialogButtonBox", "QFormLayout",
     "QHBoxLayout", "QLabel", "QLineEdit", "QListWidget",
     "QListWidgetItem", "QMessageBox", "QPlainTextEdit", "QPushButton",
     "QVBoxLayout", "QWidget",
@@ -836,6 +836,27 @@ class TestExclusionsAndPublish:
         ]
         assert "Keep" in names
         assert "Drop" not in names
+
+    def test_the_summary_counts_unticked_layers_that_are_still_there(
+        self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from gratisgis_qgis.browser.uris import vector_tile_uri
+
+        layers = [
+            _TreeLayer(
+                _Layer(
+                    name=f"L{i}", layer_id=str(i), provider="vectortile",
+                    source=vector_tile_uri("https://gratisgis.org", f"item-{i}"),
+                )
+            )
+            for i in range(3)
+        ]
+        # "gone" was unticked, then the layer left the project.
+        dialog = self._dialog(mod, monkeypatch, excluded={"1", "gone"}, layers=layers)
+        shown: list[str] = []
+        dialog._summary_label = SimpleNamespace(setText=shown.append)
+        dialog._refresh_summary()
+        assert shown == ["2 layers will be in the map. 1 left out by you."]
 
     def test_ticking_everything_publishes_everything(
         self, mod: ModuleType, monkeypatch: pytest.MonkeyPatch

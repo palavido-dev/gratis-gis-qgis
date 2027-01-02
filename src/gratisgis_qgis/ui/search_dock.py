@@ -32,6 +32,7 @@ from qgis.PyQt.QtWidgets import (  # type: ignore[import-not-found]
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -375,11 +376,10 @@ class GratisGISSearchDock(QDockWidget):
                 "its features, so there is no attribute table.",
             )
 
-    def _on_results_context_menu(self, _pos) -> None:
-        """Right-click on a result row opens the item properties
-        dialog. Single action menu for v1.
-        """
-        item = self._results.currentItem()
+    def _on_results_context_menu(self, pos) -> None:
+        """Right-click on a result: the same actions, in the same order,
+        as the Browser tree and the Pro add-in."""
+        item = self._results.itemAt(pos) or self._results.currentItem()
         if item is None:
             return
         payload = item.data(Qt.ItemDataRole.UserRole)
@@ -389,17 +389,56 @@ class GratisGISSearchDock(QDockWidget):
         profile = self._store.get(profile_name) if profile_name else None
         if profile is None:
             return
-        # Lazy import keeps the dialog out of the search-dock
-        # module's top-level import graph, so an error in the
-        # properties dialog doesn't block opening the dock.
+        try:
+            summary = ItemSummary.from_api(payload)
+        except Exception:  # pragma: no cover
+            return
+        self._results.setCurrentItem(item)
+
+        from ..browser.items import (
+            open_in_portal_action,
+            restore_action,
+            sharing_action,
+            update_actions,
+            usage_action,
+        )
+
+        menu = QMenu(self)
+        main = menu.addAction(result_main_label(summary.type))
+        main.triggered.connect(lambda _c=False: self._on_double_click(item))
+        menu.addAction(open_in_portal_action(profile.name, summary, menu))
+        menu.addSeparator()
+        menu.addAction(sharing_action(profile.name, summary, menu))
+        menu.addAction(usage_action(profile.name, summary, menu))
+        if _kind(summary.type) == "map":
+            for action in update_actions(profile.name, summary, menu):
+                menu.addAction(action)
+        if _kind(summary.type) == "data_layer":
+            menu.addAction(restore_action(profile.name, summary, None, menu))
+        menu.addSeparator()
+        properties = menu.addAction("Properties...")
+        # Lazy import keeps the dialog out of the search-dock module's
+        # top-level import graph, so an error in the properties dialog
+        # doesn't block opening the dock.
+        properties.triggered.connect(lambda _c=False: self._show_properties(profile, summary.id))
+        menu.exec(self._results.viewport().mapToGlobal(pos))
+
+    def _show_properties(self, profile: Any, item_id: str) -> None:
         from .item_properties_dialog import ItemPropertiesDialog
 
-        dlg = ItemPropertiesDialog(
-            self,
-            profile=profile,
-            item_id=payload.get("id", ""),
-        )
-        dlg.exec()
+        ItemPropertiesDialog(self, profile=profile, item_id=item_id).exec()
+
+
+def result_main_label(item_type: str | None) -> str:
+    """Name of the action a double-click does: a map opens as a whole
+    project, everything else is added as a layer."""
+    return "Open in QGIS" if _kind(item_type) == "map" else "Add to map"
+
+
+def _kind(item_type: str | None) -> str:
+    """The item type with hyphens read as underscores, as the portal spells it."""
+    return (item_type or "").replace("-", "_")
+
 
 def _format_result_row(item: ItemSummary) -> str:
     # Same words as the Browser tooltip ("Your organization", "Public"),
